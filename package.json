@@ -1,0 +1,8 @@
+{
+  "name": "capitol-viewer-console",
+  "version": "4.0.0",
+  "private": true,
+  "description": "Hackathon: watch the Games, bet Capitol coins, invite friends over LAN",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "ws": "^8.18.0" }
+}
