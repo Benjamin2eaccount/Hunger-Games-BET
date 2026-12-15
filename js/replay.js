@@ -43,7 +43,7 @@ const Replay = (() => {
   }
 
   function tick(nowS, real) {
-    if (!Share.isSpectator()) {
+    {
       sampleAcc += real;
       if (sampleAcc >= R.sampleS) { sampleAcc = 0; sample(nowS); }
       for (const c of [...pending]) {

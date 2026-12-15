@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#1d2330">
 <title>Capitol Viewer Console</title>
-<link rel="stylesheet" href="style.css?v=21">
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 
@@ -21,7 +21,7 @@
       <button class="nav-item" data-screen="feed"><span class="nav-ico">≡</span><span>Feed</span></button>
       <button class="nav-item" data-screen="settings"><span class="nav-ico">⚙</span><span>Settings</span></button>
     </div>
-    <div id="room-panel" class="room-panel hidden"><div class="eyebrow light">ROOM <span id="room-code">—</span> · <span id="room-guests">0 gamblers</span></div><ol id="room-board" class="room-board"></ol></div>
+    <div id="room-panel" class="room-panel hidden"><div class="eyebrow light">ROOM <span id="room-code">—</span> · <span id="room-guests">0 players</span></div><ol id="room-board" class="room-board"></ol></div>
     <div class="sidebar-foot"><div class="eyebrow light">VIEWER</div><div id="side-player" class="side-player">Anonymous</div><div id="side-arena" class="side-sub">Forest arena</div></div>
   </nav>
 
@@ -60,7 +60,6 @@
               <canvas id="arena"></canvas>
               <div class="map-zoom"><button id="zoom-in" title="Zoom in">+</button><button id="zoom-out" title="Zoom out">−</button><button id="zoom-reset" title="Reset view">⌂</button></div>
               <div id="attract-badge" class="map-badge hidden">AUTO PILOT · touch to take over</div>
-              <div id="spectator-badge" class="map-badge spectator-only">SPECTATOR VIEW · waiting for signal</div>
               <div id="paused-badge" class="map-badge hidden">PAUSED</div>
               <div id="phase-banner" class="phase-banner hidden"><div class="banner-title"></div><div class="banner-sub"></div></div>
               <div id="instant-replay" class="instant hidden"><canvas id="instant-canvas"></canvas><div class="instant-bar"><span id="instant-title"></span><button id="instant-close" class="btn small">×</button></div></div>
@@ -78,7 +77,13 @@
               <div class="panel-head"><div><div class="eyebrow">HOTTEST BETS</div><h2>Right now</h2></div><button id="hot-more" class="btn small">All bets ▸</button></div>
               <div id="hot-bets" class="hot-bets"></div>
             </div>
-            <div class="panel">
+            <div class="panel" id="gift-panel">
+              <div class="panel-head"><div><div class="eyebrow">SPONSOR</div><h2>Your favourite</h2></div><span id="gift-fav" class="chip">—</span></div>
+              <div id="gift-fav-card" class="gift-fav"></div>
+              <div id="gift-grid" class="buy-grid"></div>
+              <p id="gift-note" class="note"></p>
+            </div>
+            <div class="panel" id="broadcast-panel">
               <div class="panel-head"><div><div class="eyebrow">CAPITOL BROADCAST</div><h2 id="viewers">1.2M watching</h2></div><span id="viewers-trend" class="chip">live</span></div>
               <div id="broadcast-lines" class="broadcast"></div>
             </div>
@@ -159,6 +164,17 @@
       <!-- ============ FEED ============ -->
       <section id="screen-feed" class="screen">
         <div class="panel-head bare"><div><div class="eyebrow">LIVE FEED</div><h2>Everything that happens</h2></div></div>
+        <div class="panel" id="notify-panel">
+          <div class="panel-head"><div><div class="eyebrow">NOTIFICATIONS</div><h2>What pops up for you</h2></div><button id="notify-toggle" class="btn small">Hide</button></div>
+          <div id="notify-body">
+            <p class="note">One quiet notification at a time, 4 seconds. Everything else lands silently in the feed below.</p>
+            <div class="notify-grid">
+              <div><h3>Scope</h3><div id="notify-scope" class="seg vertical"></div><label class="toggle mt"><input type="checkbox" id="notify-allelims"> Every elimination, whoever it is</label><label class="toggle"><input type="checkbox" id="notify-ticker"> Capitol broadcast ticker on the Arena screen</label></div>
+              <div><h3>Categories</h3><div id="notify-cats" class="toggles"></div></div>
+              <div><div class="panel-head"><h3>Tributes · mute</h3><button id="notify-unmute" class="btn small">Unmute all</button></div><div id="notify-tributes" class="mute-list"></div></div>
+            </div>
+          </div>
+        </div>
         <div id="feed-filters" class="filters">
           <button class="filter active" data-filter="all">All</button><button class="filter" data-filter="mine">My tributes</button><button class="filter" data-filter="elims">Eliminations</button><button class="filter" data-filter="alliances">Alliances</button><button class="filter" data-filter="sponsors">Sponsors</button>
         </div>
@@ -176,12 +192,12 @@
         <div id="feed-list" class="feed-list"></div>
       </section>
 
-      <!-- ============ SETTINGS ============ -->
+      <!-- ============ SETTINGS (in-game) ============ -->
       <section id="screen-settings" class="screen">
         <div class="settings-layout">
           <div class="panel">
-            <div class="panel-head"><div><div class="eyebrow">VIEWER</div><h2>Profile & console</h2></div></div>
-            <label>Your name (leaderboard)<input id="set-name" maxlength="20" placeholder="e.g. Mia"></label>
+            <div class="panel-head"><div><div class="eyebrow">VIEWER</div><h2>Console</h2></div></div>
+            <p class="note">Your name, sound and font size live in <b>Settings</b> on the start page.</p>
             <div class="toggles">
               <label class="toggle"><input type="checkbox" id="set-sound"> Sound effects</label>
               <label class="toggle"><input type="checkbox" data-layer="names"> Name tags on the map</label>
@@ -189,14 +205,13 @@
               <label class="toggle"><input type="checkbox" data-layer="grid"> Grid overlay</label>
               <label class="toggle"><input type="checkbox" data-layer="night"> Day/night lighting</label>
             </div>
-            <div class="btn-row"><button id="btn-kiosk" class="btn">🖥 Kiosk mode (K)</button><button id="btn-room" class="btn">📱 Invite gamblers</button></div>
+            <div class="btn-row"><button id="btn-kiosk" class="btn">🖥 Kiosk mode (K)</button></div>
           </div>
           <div class="panel">
-            <div class="panel-head"><div><div class="eyebrow">THE GAMES</div><h2>Restart</h2></div></div>
-            <p class="note">Restart keeps the cast, arena and modifiers. New setup goes back to the preparation screen.</p>
-            <div class="btn-row"><button id="btn-restart" class="btn">↻ Restart these Games</button><button id="btn-newsetup" class="btn primary">✎ New setup</button></div>
-            <p class="note mt">Expo: if nobody touches the screen the Games keep running by themselves and restart 30 s after a victory.</p>
-            <button id="btn-clearboard" class="btn small">Clear leaderboard</button>
+            <div class="panel-head"><div><div class="eyebrow">THE GAMES</div><h2>Room</h2></div><span id="set-room-chip" class="chip">solo</span></div>
+            <p class="note host-only">Restart keeps the same cast and arena. Back to lobby lets everyone pick again and reopens the room for new players.</p>
+            <div class="btn-row"><button id="btn-restart" class="btn host-only">↻ Restart these Games</button><button id="btn-newsetup" class="btn primary host-only">⌂ Back to lobby</button><button id="btn-leave" class="btn guest-only">← Leave room</button></div>
+            <p class="note mt host-only">Expo: if nobody touches the screen the Games keep running by themselves and restart 30 s after a victory.</p>
           </div>
         </div>
       </section>
@@ -213,48 +228,120 @@
   </nav>
 </div>
 
-<!-- ============ SETUP (before the Games) ============ -->
-<div id="screen-setup" class="setup hidden">
-  <div class="setup-box">
-    <header class="setup-head">
-      <div><div class="eyebrow">74TH ANNUAL GAMES · SETUP</div><h1>Prepare the Games</h1><p class="note">Build the cast, pick an arena, follow your tributes and place your opening bets. You start with <b>1,000 Capitol coins</b>. Everything you do from here is gambling.</p></div>
-      <div class="setup-actions"><label>Your name<input id="setup-name" maxlength="20" placeholder="for the leaderboard"></label><button id="setup-start" class="btn primary big">▶ START THE GAMES</button></div>
-    </header>
+<!-- ============ HOME (index page) ============ -->
+<div id="screen-home" class="fullscreen home">
+  <div class="home-box">
+    <div class="home-logo"><div class="brand-mark huge">▣</div><h1>CAPITOL<br>VIEWER CONSOLE</h1></div>
+    <div id="home-buttons" class="home-buttons">
+      <button id="home-host" class="btn primary huge">HOST GAME</button>
+      <button id="home-join" class="btn huge">JOIN GAME</button>
+      <button id="home-settings" class="btn huge">SETTINGS</button>
+    </div>
+    <div id="home-join-panel" class="panel home-panel hidden">
+      <h2>Join a room</h2>
+      <p class="note">Scan the host's QR code or type the 4-letter room code. Joining is only possible while the lobby is open.</p>
+      <label>Room code<input id="join-code" maxlength="4" placeholder="ABCD" autocapitalize="characters" autocomplete="off" spellcheck="false"></label>
+      <label>Your name<input id="join-name" maxlength="20" placeholder="e.g. Mia"></label>
+      <p id="join-error" class="note error hidden"></p>
+      <div class="btn-row"><button id="join-go" class="btn primary big">▶ Join</button><button id="join-back" class="btn big">Back</button></div>
+    </div>
+    <div id="home-settings-panel" class="panel home-panel hidden">
+      <h2>Settings</h2>
+      <label>Your name<input id="home-name" maxlength="20" placeholder="shown on the leaderboard"></label>
+      <label class="toggle"><input type="checkbox" id="home-sound"> Sound effects</label>
+      <label>Font size<div class="seg" id="home-font"><button data-font="small">Small</button><button data-font="normal">Normal</button><button data-font="large">Large</button></div></label>
+      <div class="btn-row"><button id="home-clearboard" class="btn">Reset local leaderboard</button><button id="settings-back" class="btn big">Back</button></div>
+    </div>
+    <p id="home-relay" class="note light center"></p>
+  </div>
+</div>
 
-    <section class="panel">
-      <div class="panel-head"><div><div class="eyebrow">1 · CAST</div><h2>The tributes</h2></div><div class="btn-row"><button id="cast-random" class="btn small">🎲 Random names</button><button id="cast-class-toggle" class="btn small">📋 Use my class</button></div></div>
-      <div id="cast-class" class="sub hidden"><label>Paste names, one per line (the first 24 are used)<textarea id="cast-class-text" rows="4"></textarea></label><button id="cast-class-apply" class="btn primary small">Assign to slots</button></div>
-      <p class="note">Click ◀ ▶ to change hair, face and colour. STR fights · STL hiding · SRV food, water & rest · CHM sponsors & alliances.</p>
-      <div id="cast-grid" class="cast-grid"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><div><div class="eyebrow">2 · ARENA</div><h2>Choose the arena</h2></div></div>
-      <div id="arena-pick" class="arena-pick"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><div><div class="eyebrow">3 · MODIFIERS</div><h2>Rules of these Games</h2></div></div>
-      <div id="mod-list" class="mod-list"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><div><div class="eyebrow">4 · UNDER WATCH</div><h2>Pick 1–9 tributes to follow</h2></div><span id="follow-count" class="chip">0 / 4</span></div>
-      <div id="follow-pick" class="chip-grid"></div>
-    </section>
-
-    <section class="panel">
-      <div class="panel-head"><div><div class="eyebrow">5 · OPENING BETS</div><h2>Who wins the Games?</h2></div></div>
-      <div class="form inline">
-        <label>Tribute<select id="sbet-tribute"></select></label>
-        <label>Stake<input id="sbet-stake" type="number" min="10" max="500" step="10" value="100"></label>
-        <div class="odds-box small"><div><div class="eyebrow">ODDS</div><div class="odds-value" id="sbet-odds">×—</div></div><div><div class="eyebrow">PAYS</div><div class="odds-value" id="sbet-pays">—</div></div></div>
-        <button id="sbet-place" class="btn primary">◆ Place bet</button>
+<!-- ============ LOBBY ============ -->
+<div id="screen-lobby" class="fullscreen lobby hidden">
+  <div class="lobby-box">
+    <header class="lobby-head">
+      <div class="lobby-id">
+        <div class="eyebrow light">ROOM CODE</div>
+        <div class="lobby-code-row"><b id="lobby-code">----</b><span id="lobby-state" class="chip">open</span></div>
+        <p id="lobby-note" class="note light"></p>
       </div>
-      <ul id="sbet-list" class="list compact"></ul>
-    </section>
+      <canvas id="lobby-qr" width="150" height="150" class="host-only"></canvas>
+      <div class="lobby-actions">
+        <button id="lobby-start" class="btn primary big host-only">▶ START THE GAMES</button>
+        <div id="lobby-wait" class="note light guest-only">Waiting for the host to start…</div>
+        <button id="lobby-leave" class="btn">← Leave</button>
+      </div>
+    </header>
+    <div class="lobby-grid">
+      <section class="panel">
+        <div class="panel-head"><h2>Players</h2><span id="lobby-count" class="chip">1</span></div>
+        <ul id="lobby-players" class="list compact players"></ul>
+        <div id="lobby-host-tools" class="host-only">
+          <h3 class="mt">Host powers</h3>
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="lobby-lock"> Lock the room (no new players)</label>
+            <label class="toggle"><input type="checkbox" id="lobby-solo"> Allow starting solo</label>
+            <label class="toggle"><input type="checkbox" id="lobby-betting" checked> Betting on</label>
+            <label class="toggle"><input type="checkbox" id="lobby-gifts" checked> Sponsor gifts on</label>
+          </div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Your favourite tribute</h2><span id="fav-chip" class="chip">none picked</span></div>
+        <p class="note">Pick one — first come, first served. Customise the name, look and stats; the stat budget is the same for everyone, unpicked tributes are randomised.</p>
+        <div id="fav-pick" class="fav-grid"></div>
+        <div id="fav-custom" class="fav-custom hidden">
+          <div class="fav-preview">
+            <canvas id="fav-canvas" width="120" height="150"></canvas>
+            <div class="look"><button data-look="hairStyle" data-dir="-1" title="Hair">◀</button><span>HAIR</span><button data-look="hairStyle" data-dir="1" title="Hair">▶</button></div>
+            <div class="look"><button data-look="face" data-dir="-1" title="Face">◀</button><span>FACE</span><button data-look="face" data-dir="1" title="Face">▶</button></div>
+            <div class="look"><button data-look="skin" data-dir="-1" title="Skin tone">◀</button><span>TONE</span><button data-look="skin" data-dir="1" title="Skin tone">▶</button></div>
+            <div class="look"><button data-look="hair" data-dir="-1" title="Hair colour">◀</button><span>DYE</span><button data-look="hair" data-dir="1" title="Hair colour">▶</button></div>
+            <div class="look"><button data-look="outfit" data-dir="-1" title="Outfit">◀</button><span>OUTFIT</span><button data-look="outfit" data-dir="1" title="Outfit">▶</button></div>
+          </div>
+          <div class="fav-form">
+            <label>Tribute name<input id="fav-name" maxlength="24"></label>
+            <div class="panel-head"><h3>Stats</h3><span id="fav-budget" class="chip">0 left</span></div>
+            <div id="fav-stats" class="fav-stats"></div>
+            <div class="btn-row"><button id="fav-random" class="btn small">🎲 Randomise</button><button id="fav-unpick" class="btn small">× Unpick</button></div>
+          </div>
+        </div>
+      </section>
+      <section class="panel host-editable">
+        <div class="panel-head"><h2>Arena</h2><button id="lobby-mapmaker" class="btn small host-only">✎ Create your own arena</button></div>
+        <div id="arena-pick" class="arena-pick"></div>
+        <h3 class="mt">Rules of these Games</h3>
+        <div id="mod-list" class="mod-list"></div>
+      </section>
+    </div>
+  </div>
+</div>
 
-    <div class="setup-foot"><button id="setup-start-2" class="btn primary big">▶ START THE GAMES</button></div>
+<!-- ============ MAP CREATOR ============ -->
+<div id="screen-mapmaker" class="fullscreen mapmaker hidden">
+  <div class="mm-box">
+    <header class="lobby-head">
+      <div><h1>CREATE YOUR OWN ARENA</h1><p class="note light">Paint biomes on the grid, drop the Cornucopia and up to 8 hazard spawn points. The simulation reads movement cost, cover and hazard eligibility from what you paint; the 12 sector numbers stay as labels.</p></div>
+      <div class="lobby-actions"><div class="btn-row"><button id="mm-save" class="btn primary big">💾 Save & use</button><button id="mm-close" class="btn big">Close</button></div></div>
+    </header>
+    <div class="mm-grid">
+      <div class="panel mm-canvas-panel"><canvas id="mm-canvas" width="576" height="576"></canvas></div>
+      <div class="panel mm-tools">
+        <label>Arena name<input id="mm-name" maxlength="30"></label>
+        <label>Description<input id="mm-desc" maxlength="80" placeholder="one line for the arena card"></label>
+        <h3>Tool</h3>
+        <div id="mm-tools" class="btn-row"><button class="btn small active" data-tool="paint">🖌 Paint</button><button class="btn small" data-tool="erase">⌫ Eraser</button><button class="btn small" data-tool="corn">🏛 Cornucopia</button><button class="btn small" data-tool="hazard">⚠ Hazard point</button></div>
+        <h3>Biome brush</h3>
+        <div id="mm-brushes" class="mm-brushes"></div>
+        <div class="mm-row"><span class="eyebrow">Brush size</span><div id="mm-sizes" class="seg"></div></div>
+        <div class="btn-row mt"><button id="mm-undo" class="btn small">↶ Undo</button><button id="mm-random" class="btn small">🎲 Random fill</button><button id="mm-clear" class="btn small">Clear</button></div>
+        <h3 class="mt">Hazard spawn points <span id="mm-hazard-count" class="chip tiny">0 / 8</span></h3>
+        <label>Hazard to place<select id="mm-hazard-type"></select></label>
+        <ul id="mm-hazards" class="list compact"></ul>
+        <h3 class="mt">File</h3>
+        <div class="btn-row"><button id="mm-export" class="btn small">⤓ Export JSON</button><label class="btn small file-btn">⤒ Import JSON<input id="mm-import" type="file" accept=".json,application/json"></label><button id="mm-delete" class="btn small danger hidden">🗑 Delete</button></div>
+      </div>
+    </div>
   </div>
 </div>
 
@@ -286,61 +373,46 @@
       <div><div class="eyebrow">YOUR BETTING RESULT</div><div id="v-bets" class="bet-result"></div></div>
       <div><div class="eyebrow">LEADERBOARD</div><ol id="v-board" class="board"></ol></div>
     </div>
-    <p class="note center">Next Games begin in <b id="victory-count">30</b> s</p>
+    <p class="note center host-only">Next Games begin in <b id="victory-count">30</b> s</p>
     <div class="btn-row center">
       <button id="victory-share" class="btn">📸 Share recap</button>
-      <button id="victory-again" class="btn primary">▶ Play again</button>
-      <button id="victory-setup" class="btn">✎ New setup</button>
+      <button id="victory-again" class="btn primary host-only">▶ Play again</button>
+      <button id="victory-setup" class="btn host-only">⌂ Back to lobby</button>
+      <span class="note guest-only">The host decides what happens next.</span>
     </div>
   </div>
 </div>
 
-<div id="modal-room" class="modal hidden">
-  <div class="modal-box">
-    <div class="eyebrow">INVITE GAMBLERS</div>
-    <h2 id="room-title">Room</h2>
-    <canvas id="room-qr" width="220" height="220"></canvas>
-    <p id="room-url" class="room-url"></p>
-    <p id="room-note" class="note"></p>
-    <div class="btn-row center"><button id="room-open" class="btn">Open a guest tab</button><button id="room-spectator" class="btn">Spectator tab</button><button id="room-close" class="btn primary">Close</button></div>
-  </div>
-</div>
-
-<div id="modal-name" class="modal hidden">
-  <div class="modal-box">
-    <div class="eyebrow">WELCOME, GAMBLER</div>
-    <h2>Your name</h2>
-    <p class="note">You are joining a room. Pick a name for the shared leaderboard — you get your own 1,000 Capitol coins.</p>
-    <input id="name-input" maxlength="20" placeholder="e.g. Mia">
-    <div class="btn-row center mt"><button id="name-ok" class="btn primary big">Join the room</button></div>
-  </div>
-</div>
 <div id="toasts"></div>
 <div id="coin-layer"></div>
 
 <!-- scripts, in dependency order -->
-<script src="js/config.js?v=21"></script>
-<script src="js/state.js?v=21"></script>
-<script src="js/map.js?v=21"></script>
-<script src="js/cast.js?v=21"></script>
-<script src="js/sprites.js?v=21"></script>
-<script src="js/replay.js?v=21"></script>
-<script src="js/npc.js?v=21"></script>
-<script src="js/events.js?v=21"></script>
-<script src="js/traps.js?v=21"></script>
-<script src="js/gifts.js?v=21"></script>
-<script src="js/alliances.js?v=21"></script>
-<script src="js/phases.js?v=21"></script>
-<script src="js/feed.js?v=21"></script>
-<script src="js/director.js?v=21"></script>
-<script src="js/room.js?v=21"></script>
-<script src="js/betting.js?v=21"></script>
-<script src="js/cameras.js?v=21"></script>
-<script src="js/setup.js?v=21"></script>
-<script src="js/recap.js?v=21"></script>
-<script src="js/qr.js?v=21"></script>
-<script src="js/share.js?v=21"></script>
-<script src="js/ui.js?v=21"></script>
-<script src="js/main.js?v=21"></script>
+<script src="js/config.js?v=28"></script>
+<script src="js/state.js?v=28"></script>
+<script src="js/map.js?v=28"></script>
+<script src="js/cast.js?v=28"></script>
+<script src="js/arenas.js?v=28"></script>
+<script src="js/sprites.js?v=28"></script>
+<script src="js/replay.js?v=28"></script>
+<script src="js/npc.js?v=28"></script>
+<script src="js/events.js?v=28"></script>
+<script src="js/traps.js?v=28"></script>
+<script src="js/gifts.js?v=28"></script>
+<script src="js/alliances.js?v=28"></script>
+<script src="js/phases.js?v=28"></script>
+<script src="js/feed.js?v=28"></script>
+<script src="js/notify.js?v=28"></script>
+<script src="js/director.js?v=28"></script>
+<script src="js/room.js?v=28"></script>
+<script src="js/sync.js?v=28"></script>
+<script src="js/betting.js?v=28"></script>
+<script src="js/cameras.js?v=28"></script>
+<script src="js/lobby.js?v=28"></script>
+<script src="js/mapmaker.js?v=28"></script>
+<script src="js/home.js?v=28"></script>
+<script src="js/recap.js?v=28"></script>
+<script src="js/qr.js?v=28"></script>
+<script src="js/ui.js?v=28"></script>
+<script src="js/main.js?v=28"></script>
 </body>
 </html>

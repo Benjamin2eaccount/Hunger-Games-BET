@@ -78,12 +78,13 @@ function createInitialState(previous) {
     wallet: CONFIG.START_COINS, coinsWagered: 0, coinsWon: 0, coinsSpent: 0,
     bets: [], betHistory: [], liveFight: null, feastRace: null, parlaySlip: [],
     followed: previous ? previous.followed.slice() : [],   // slot keys like 'D3F'
+    favourite: previous ? previous.favourite : null,         // this player's own tribute (gifts go only here)
     viewers: CONFIG.DIRECTOR.viewersBase,
     director: { nextEventAt: 0, feastDay: 0, finaleQueued: false, blackoutDay: 0 },
     playerName: previous ? previous.playerName : '',
   };
 }
-function arenaDef() { return CONFIG.ARENAS[gameState.arena] || CONFIG.ARENAS[CONFIG.DEFAULT_ARENA]; }
+function arenaDef() { return CONFIG.ARENAS[gameState.arena] || (typeof Arenas !== 'undefined' && Arenas.defFor(gameState.arena)) || CONFIG.ARENAS[CONFIG.DEFAULT_ARENA]; }
 function modOn(key) { return !!(gameState.modifiers && gameState.modifiers[key]); }
 
 /* multiplier from the arena settings chosen on the Reaping screen */

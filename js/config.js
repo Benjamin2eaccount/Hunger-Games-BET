@@ -114,11 +114,23 @@ const CONFIG = {
   MAX_LOG: 250,
 
   /* ================= v2: cast, phases, live feed, alliances, sharing ================= */
-  STORAGE_KEY: 'gamemaker-cast-v1',           // saved cast (names, stats, settings, bets)
-  SNAPSHOT_KEY: 'gamemaker-snapshot-v1',      // live snapshot for spectator tabs
-  STATS: ['strength', 'stealth', 'survival', 'charm'],
-  STAT_LABELS: { strength: 'STR', stealth: 'STL', survival: 'SRV', charm: 'CHM' },
+  STORAGE_KEY: 'capitol-profile-v2',          // saved profile (name, sound, font size), lobby settings, favourite customisation
+  STATS: ['strength', 'aim', 'speed', 'survival', 'swimming', 'climbing', 'crafting', 'stealth', 'charm', 'luck', 'morale'],
+  STAT_LABELS: { strength: 'STR', aim: 'AIM', speed: 'SPD', survival: 'SRV', swimming: 'SWM', climbing: 'CLB', crafting: 'CRF', stealth: 'STL', charm: 'CHM', luck: 'LCK', morale: 'MRL' },
+  STAT_GROUPS: { Combat: ['strength', 'aim', 'speed'], Survival: ['survival', 'swimming', 'climbing', 'crafting'], Mind: ['stealth', 'charm', 'luck', 'morale'] },
+  STAT_DESC: { strength: 'melee damage and duel odds', aim: 'ranged weapon accuracy', speed: 'walking and fleeing speed', survival: 'food, water, rest and hazard damage',
+    swimming: 'lakes, rivers and floods', climbing: 'mountains, trees and escaping mutts', crafting: 'traps, nets and shelters', stealth: 'avoiding hunters, dodging',
+    charm: 'sponsors and alliances', luck: 'item finds and critical hits', morale: 'resilience when allies fall; fights and rest' },
+  /* live morale (0–100): starts from the stat, drops when an ally is eliminated, recovers slowly; scales fight accuracy and rest regen */
+  MORALE: { base: 50, perStat: 5, allyLoss: 25, recoverPerMin: 0.04, fightMin: 0.85, fightSpan: 0.3, restMin: 0.7, restSpan: 0.6 },
+  STAT_EFFECT: { speedMove: 0.06, speedFlee: 0.04, aimAccuracy: 0.08, luckCrit: 0.012, luckFind: 0.15, craftChance: 0.08, craftRest: 0.05, swimWater: 0.08, swimFlood: 0.08, climbMountain: 0.06, climbMutts: 0.07, speedFleeDuel: 0.02 },
+  TERRAIN_SPEED: { water: 0.6, wet: 0.85, dry: 1, mountain: 0.7 },   // movement multiplier per biome kind (mountain by biome name)
+  STEALTH_BIOMES: ['forest', 'jungle', 'pines', 'ruins', 'swamp'],       // cover: dodge bonus and harder to spot
   STAT_RANGE: [2, 9],                         // random stats on a 1–10 scale (5 = average)
+  STAT_MIN: 1, STAT_MAX: 10,
+  STAT_BUDGET_PER_STAT: 5,                    // every tribute's stats add up to 5 × number of stats (fair for everyone)
+  LOBBY: { nameMax: 20, tributeNameMax: 24, pickDebounceMs: 250, reconnectMaxMs: 15000, outfitVariants: 3 },
+  SPONSOR_GIFTS: ['medicine', 'bread', 'water', 'knife', 'burncream', 'rope'],   // what a player can buy for their own favourite
   DEFAULT_SETTINGS: { arenaSize: 'medium', dayLength: 'normal', eventFrequency: 'normal', hazardDamage: 'normal', cartoon: true },
   SETTING_OPTIONS: {
     arenaSize:      { small: 1.5, medium: 1, large: 0.7 },     // tribute speed multiplier (small arena = more encounters)
@@ -152,7 +164,7 @@ const CONFIG = {
   ALLIANCE: { nearDist: 90, formChance: 0.007, sameDistrictMult: 5, maxSize: 4, followDist: 45,
               betrayChance: 0.004, betrayMaxAlive: 8, rumorChance: 0.35, rumorCooldownMin: 180,
               jealousyChance: 0.15, shareChance: 0.02 },
-  FLAVOR_EVERY_MIN: [18, 40],                 // funny "slice of life" feed events
+  FLAVOR_EVERY_MIN: [26, 57],                 // funny "slice of life" feed events (was [18, 40]: −30 % for a calmer feed)
   FEED_MAX: 60, FEED_ANIM_S: 3,
   SPONSOR_RECENT_DECAY: 0.01,                 // sponsor boost lost per in-game minute
   SPONSOR_BOOSTS: { fightWin: 3, item: 1.5, flavor: 0.5, elimination: 4 },
@@ -164,11 +176,14 @@ const CONFIG = {
   /* ================= v3: Capitol viewer / mentor / bettor ================= */
   GAMES_TITLE: '74th Annual Games',
   START_COINS: 1000,
-  FOLLOW_SLOTS: 4,                  // default number of cameras picked on the setup screen
+  FOLLOW_SLOTS: 4,                  // default number of cameras when the Games start (your favourite + random others)
   MAX_FOLLOW: 9, MIN_FOLLOW: 1,
   NEEDS: { energyDrainMove: 0.08, energyRestoreRest: 0.3, thirstRate: 0.13, thirstScarceMult: 2.2, thirstDamage: 0.1,
            thirstThreshold: 75, drinkRelief: 60, exhaustedSpeed: 0.6, waterFindChance: { water: 0.9, wet: 0.6, dry: 0.3 } },
   STATUS_COLORS: { ACTIVE: '#3f8f4f', MOVING: '#3b6ea5', HIDDEN: '#8e94a8', INJURED: '#c0392b', ELIMINATED: '#6b6b6b' },
+  /* 12 district colours, colour-blind friendly (Okabe-Ito 1–8 + Tol muted 9–12), used on outfits, cards, camera borders and bet rows */
+  DISTRICT_COLORS: ['#e69f00', '#56b4e9', '#009e73', '#f0e442', '#0072b2', '#d55e00', '#cc79a7', '#999999', '#882255', '#44aa99', '#ddcc77', '#332288'],
+  OUTFIT_VARIANTS: 3,                // 0 plain · 1 stripe · 2 collar band (same district colour)
   /* flat pixel palette per biome: base fill + decoration style */
   BIOME_STYLES: {
     forest:   { base: '#4f9a46', deco: 'trees',   c1: '#2d6b33', c2: '#204f26', kind: 'dry' },
@@ -238,9 +253,21 @@ const CONFIG = {
     },
   },
   LEADERBOARD_KEY: 'capitol-leaderboard-v1', LEADERBOARD_SIZE: 10,
-  SPONSORS: { autoEveryMin: [70, 160] },     // anonymous Capitol parachutes
+  FONT_SIZES: { small: 14, normal: 16, large: 19 },       // body font size in px (Settings on the index page)
+  TOAST_S: 4, TOAST_QUEUE: 2,                              // one toast at a time, 4 s; at most 2 important ones waiting
+  NOTIFY: {                                                // per-user notification defaults ("calm")
+    cats: { eliminations: true, duels: true, alliances: true, hazards: true, items: false, sponsor: false },
+    scope: 'mine',                                         // everyone | mine (followed + favourite + bets) | followed | bets
+    allEliminations: true,                                 // eliminations of anyone always notify
+    ticker: true,                                          // Capitol broadcast ticker on the Arena screen
+  },
+  NOTIFY_CATS: { eliminations: ['eliminated_by', 'eliminated_hazard', 'victory'], duels: ['duel', 'fight_start', 'fight_win'],
+    alliances: ['alliance_form', 'alliance_join', 'betrayal', 'alliance_leave', 'jealous', 'rumor', 'rumor_shrug', 'share'],
+    hazards: ['event', 'lightning', 'trap', 'finale', 'bloodbath', 'feast', 'night', 'day', 'poison'],
+    items: ['item_found', 'grab', 'steal', 'craft'], sponsor: ['gift', 'feast_first', 'hunt', 'meal', 'scary', 'handshake', 'braid', 'water', 'sleep', 'lost', 'sing', 'shelter', 'rocks', 'squirrel', 'fish', 'mapdraw', 'dance', 'stars', 'story', 'rock', 'speech', 'stick', 'frog'] },
+  SPONSORS: { autoEveryMin: [100, 230] },    // anonymous Capitol parachutes (was [70, 160]: −30 %)
   DIRECTOR: {
-    queueSize: 3, eventGapMin: [40, 110], eventLeadMin: [25, 80], eventDuration: [25, 45],
+    queueSize: 3, eventGapMin: [57, 157], eventLeadMin: [35, 105], eventDuration: [25, 45],   // gaps were [40, 110] / [25, 80]: −30 % events
     feastFromDay: 2, finaleLeadMin: 30, fastFinaleThreshold: 6, fastWallMult: 2, blackoutHour: 23, blackoutMinutes: 60,
     viewersBase: 1200000, viewersPerElimination: [60000, 220000], viewersPerEvent: [20000, 90000], viewersDecayPerMin: 0.004,
   },
@@ -252,4 +279,11 @@ const CONFIG = {
   HURT_FLASH_S: 0.45,
   REPLAY: { sampleS: 0.5, bufferS: 60, beforeS: 5, afterS: 3, maxClips: 12, zoom: 2.6, slowMotion: 0.4, instantS: 5.5, instantSpeed: 1.6 },
   NAME_TAG_ZOOM: 1.8,
+  /* crowd handling on the map (screen pixels): tributes closer than clusterPx spread on a ring and share one name tag */
+  OVERLAP: { clusterPx: 20, ringMin: 13, ringPer: 4.5, tagH: 17, tagGap: 2, outlineFollowed: '#e6b03e' },
+  /* map creator: a square grid over the arena (world −1000..1000); cells outside the circle are ignored */
+  MAPMAKER: { cells: 48, brushes: ['forest', 'lake', 'mountain', 'meadow', 'swamp', 'tundra', 'desert', 'ruins'], brushSizes: [1, 2, 3, 4], maxHazards: 8, undoDepth: 30,
+    hazardTypes: ['fire', 'storm', 'flood', 'fog', 'swarm', 'mutts', 'volcano'], defaultBiome: 'meadow', randomBlobs: [14, 22], randomBlobRadius: [3, 8], maxSaved: 12, storageVersion: 1 },
+  BIOME_INDEX: ['meadow', 'forest', 'lake', 'mountain', 'swamp', 'tundra', 'desert', 'ruins'],   // grid cell encoding (one digit per cell)
+  BIOME_ICONS: { meadow: '🌼', forest: '🌲', lake: '💧', mountain: '⛰', swamp: '🌿', tundra: '❄', desert: '🏜', ruins: '🏚' },
 };

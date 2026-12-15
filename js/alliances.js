@@ -55,6 +55,7 @@ const Alliances = (() => {
   }
   function onEliminated(t) {
     const al = t.alliance ? byId(t.alliance) : null;
+    if (al) for (const m of members(al)) if (m.id !== t.id) NPC.onAllyLost(m);
     t.alliance = null;
     if (al) { al.members = al.members.filter(id => id !== t.id); checkDissolve(al); }
   }

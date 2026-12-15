@@ -17,18 +17,30 @@ const Events = (() => {
     const sig = arenaDef().signature;
     return sig && sig.base === type ? { ...base, ...sig } : base;
   }
-  function available() { const list = ['fire', 'storm', 'flood', 'fog', 'swarm', 'volcano']; if (modOn('mutts')) list.push('mutts'); return list; }
+  function available() {
+    const custom = typeof Arenas !== 'undefined' ? Arenas.availableTypes() : null;    // painted hazard spawn points decide what can happen where
+    const list = custom ? custom.filter(t => CONFIG.MAPMAKER.hazardTypes.includes(t)) : ['fire', 'storm', 'flood', 'fog', 'swarm', 'volcano', 'mutts'];
+    return list.filter(t => t !== 'mutts' || modOn('mutts'));
+  }
+  /* where a hazard of this type spawns: a painted spawn point (custom arenas) or the usual sector */
+  function spawnPoint(type, sector) {
+    const pts = typeof Arenas !== 'undefined' ? Arenas.spawnsFor(type) : [];
+    if (pts.length) { const p = Util.pick(pts); return { x: p.x, y: p.y, sector: Math.max(1, Geo.sectorAtRaw(p.x, p.y)) }; }
+    return null;
+  }
 
   /* ---- public: trigger / schedule / cancel ---- */
   function trigger(type, sector, duration, source) {
     if (type === 'mutts' && !modOn('mutts')) type = 'swarm';
     const d = def(type);
     if (!d) return null;
-    if (d.fixedSector) sector = d.fixedSector;
+    const sp = spawnPoint(type, sector);
+    if (sp) sector = sp.sector;
+    else if (d.fixedSector) sector = d.fixedSector;
     if (d.global) sector = null;
-    if (!d.global && !d.fixedSector && !(sector >= 1 && sector <= 12)) sector = Util.randInt(1, 12);
+    if (!d.global && !sector && !(sector >= 1 && sector <= 12)) sector = Util.randInt(1, 12);
     duration = Util.clamp(Math.round(duration || d.defaultDuration), CONFIG.EVENT_MIN_DURATION, CONFIG.EVENT_MAX_DURATION);
-    const ev = { id: nextId(), type, sector, sectors: sector ? [sector] : [], duration, remaining: duration, elapsed: 0, data: {}, particles: [] };
+    const ev = { id: nextId(), type, sector, sectors: sector ? [sector] : [], duration, remaining: duration, elapsed: 0, data: {}, particles: [], spawn: sp };
     INIT[type](ev);
     gameState.events.push(ev);
     if (type === 'blackout') gameState.blackout = true;
@@ -47,7 +59,8 @@ const Events = (() => {
     const d = def(type);
     if (!d) return null;
     delay = Util.clamp(Math.round(delay || 10), 1, 1440);
-    const item = { id: nextId(), type, sector: d.fixedSector || (d.global ? null : sector), duration, startsIn: delay, source: source || 'player' };
+    const sp = spawnPoint(type, sector);
+    const item = { id: nextId(), type, sector: sp ? sp.sector : (d.fixedSector || (d.global ? null : sector)), duration, startsIn: delay, source: source || 'player' };
     gameState.scheduled.push(item);
     gameState.scheduled.sort((a, b) => a.startsIn - b.startsIn);
     logEvent(`${d.label} scheduled${item.sector ? ' for Sector ' + item.sector : ''} in ${delay} min`, 'event');
@@ -106,10 +119,10 @@ const Events = (() => {
       switch (ev.type) {
         case 'fire': case 'storm': out.push({ kind: 'sector', sectors: ev.sectors, dmg, cause: ev.type === 'fire' ? 'caught in the ' + d.label.toLowerCase() : 'caught in the ' + d.label.toLowerCase() }); break;
         case 'volcano': out.push({ kind: 'circle', x: x.x, y: x.y, r: x.radius, dmg, cause: 'caught by the ' + d.label.toLowerCase() }); break;
-        case 'flood': out.push({ kind: 'circle', x: x.x, y: x.y, r: x.radius, dmg, push: d.pushSpeed, cause: 'swept away by the ' + d.label.toLowerCase() }); break;
+        case 'flood': out.push({ kind: 'circle', x: x.x, y: x.y, r: x.radius, dmg, push: d.pushSpeed, resist: 'swimming', cause: 'swept away by the ' + d.label.toLowerCase() }); break;
         case 'fog': out.push({ kind: 'circle', x: x.x, y: x.y, r: d.radius, dmg, cause: 'overcome by the ' + d.label.toLowerCase() }); break;
         case 'swarm': out.push({ kind: 'circle', x: x.x, y: x.y, r: d.radius, dmg, cause: 'stung by the ' + d.label.toLowerCase() }); break;
-        case 'mutts': for (const c of x.creatures) out.push({ kind: 'circle', x: c.x, y: c.y, r: d.biteRange, dmg, cause: 'caught by the ' + d.label.toLowerCase() }); break;
+        case 'mutts': for (const c of x.creatures) out.push({ kind: 'circle', x: c.x, y: c.y, r: d.biteRange, dmg, resist: 'climbing', cause: 'caught by the ' + d.label.toLowerCase() }); break;
         default: break;
       }
     }
@@ -155,12 +168,12 @@ const Events = (() => {
   /* ================= per-type behaviour ================= */
   const INIT = {
     fire(ev) { ev.data.spreadTimer = E.fire.spreadEveryMin; },
-    volcano(ev) { const c = Geo.center(CONFIG.MOUNTAIN_SECTOR, 0.68); ev.data = { x: c.x, y: c.y - 90, radius: 20 }; },
+    volcano(ev) { const c = ev.spawn || Geo.center(CONFIG.MOUNTAIN_SECTOR, 0.68); ev.data = { x: c.x, y: ev.spawn ? c.y : c.y - 90, radius: 20 }; },
     storm(ev) { ev.data.nextStrike = Util.randRange(E.storm.strikeEveryMin) * 0.5; },
-    flood(ev) { const c = Geo.center(CONFIG.LAKE_SECTOR, 0.6); ev.data = { x: c.x, y: c.y, radius: 40 }; },
-    fog(ev) { const c = Geo.center(ev.sector, 0.6); ev.data = { x: c.x, y: c.y, dir: Math.atan2(-c.y, -c.x) + Util.rand(-0.9, 0.9), blobs: Array.from({ length: 8 }, () => ({ ox: Util.rand(-120, 120), oy: Util.rand(-120, 120), r: Util.rand(90, 150), ph: Math.random() * TAU })) }; },
-    swarm(ev) { const c = Geo.center(ev.sector, 0.6); ev.data = { x: c.x, y: c.y }; },
-    mutts(ev) { const n = Util.randInt(E.mutts.count[0], E.mutts.count[1]); ev.data.creatures = Array.from({ length: n }, (_, i) => { const p = Geo.point(ev.sector, 0.93, (i - (n - 1) / 2) * 0.09); return { x: p.x, y: p.y, ph: Math.random() * TAU }; }); },
+    flood(ev) { const c = ev.spawn || Geo.center(CONFIG.LAKE_SECTOR, 0.6); ev.data = { x: c.x, y: c.y, radius: 40 }; },
+    fog(ev) { const c = ev.spawn || Geo.center(ev.sector, 0.6); ev.data = { x: c.x, y: c.y, dir: Math.atan2(-c.y, -c.x) + Util.rand(-0.9, 0.9), blobs: Array.from({ length: 8 }, () => ({ ox: Util.rand(-120, 120), oy: Util.rand(-120, 120), r: Util.rand(90, 150), ph: Math.random() * TAU })) }; },
+    swarm(ev) { const c = ev.spawn || Geo.center(ev.sector, 0.6); ev.data = { x: c.x, y: c.y }; },
+    mutts(ev) { const n = Util.randInt(E.mutts.count[0], E.mutts.count[1]); ev.data.creatures = Array.from({ length: n }, (_, i) => { const p = ev.spawn ? { x: ev.spawn.x + (i - (n - 1) / 2) * 30, y: ev.spawn.y } : Geo.point(ev.sector, 0.93, (i - (n - 1) / 2) * 0.09); return { x: p.x, y: p.y, ph: Math.random() * TAU }; }); },
     blackout(ev) { ev.data.flicker = 0; },
   };
 
@@ -210,7 +223,7 @@ const Events = (() => {
     mutts(ev, dt) {
       for (const c of ev.data.creatures) {
         const t = nearestAlive(c.x, c.y);
-        if (t) moveTo(c, t.x, t.y, E.mutts.speed, dt);
+        if (t) moveTo(c, t.x, t.y, E.mutts.speed * Util.clamp(1 - 0.05 * (NPC.stat(t, 'climbing') - 5), 0.6, 1.3), dt);
         const r = Math.hypot(c.x, c.y); if (r > ARENA_R - 30) { c.x *= (ARENA_R - 30) / r; c.y *= (ARENA_R - 30) / r; }
       }
     },

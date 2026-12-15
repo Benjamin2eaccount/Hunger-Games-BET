@@ -1,8 +1,8 @@
 /* ============================================================
-   main.js — synthesized sound, the Game controller (setup →
-   countdown → phases → victory → restart) and the rAF loop.
-   The Games run by themselves; the viewer only watches, bets
-   and buys influence.
+   main.js — synthesized sound, the Game controller (home →
+   lobby → countdown → phases → victory → lobby) and the rAF
+   loop. The Games run by themselves on the host; every player
+   watches, bets, sponsors their favourite and runs cameras.
    ============================================================ */
 
 /* ---------- Web Audio: everything is synthesized ---------- */
@@ -73,20 +73,21 @@ const Game = {
   init() {
     gameState = createInitialState(null);
     Cast.load();
-    Setup.applyToState();
+    gameState.playerName = Cast.data.playerName; gameState.sound = Cast.data.sound !== false;
+    this.applyToState();
     MapTexture.build();
     MapRenderer.init();
     Camera.init(document.getElementById('arena'));
     MapInput.init(document.getElementById('arena'));
-    Share.init();
-    Room.init();
     this.setupWorld();
     UI.init();
-    Cast.init();
-    Setup.init();
+    Lobby.init();
+    MapMaker.init();
+    Home.init();
     Cameras.init();
-    if (Share.isSpectator() || Room.isGuest()) { gameState.stage = 'bloodbath'; gameState.paused = false; if (Room.isGuest() && !gameState.playerName) UI.askName(); }
-    else Setup.show();
+    gameState.stage = 'setup';
+    Home.show();
+    Room.init().then(() => { Home.renderRelay(); if (Room.wanted()) Home.showJoin(Room.wanted()); });
     const onResize = () => { Camera.resize(); Cameras.layout(); };
     window.addEventListener('resize', onResize);
     if (window.ResizeObserver) new ResizeObserver(() => Camera.resize()).observe(document.getElementById('map-wrap'));
@@ -105,39 +106,102 @@ const Game = {
     Gifts.initBudgets();
   },
 
-  /* from the setup screen: lock in the cast and run the countdown */
+  /* arena, modifiers, favourite and default cameras from the profile / lobby */
+  applyToState() {
+    gameState.arena = Cast.arenaExists(Cast.data.arena) ? Cast.data.arena : CONFIG.DEFAULT_ARENA;
+    Arenas.apply(gameState.arena);
+    gameState.modifiers = { ...Cast.data.modifiers };
+    gameState.playerName = Cast.data.playerName || '';
+    gameState.favourite = Cast.data.favourite || null;
+    Cast.applySettings();
+  },
+  defaultCameras() {
+    const keys = Cast.allSlotKeys().filter(k => k !== gameState.favourite);
+    const out = gameState.favourite ? [gameState.favourite] : [];
+    while (out.length < CONFIG.FOLLOW_SLOTS && keys.length) out.push(keys.splice(Util.randInt(0, keys.length - 1), 1)[0]);
+    gameState.followed = out;
+    Cast.data.followed = out.slice();
+  },
+
+  /* host / solo: from the lobby → build the cast, tell the room, run the countdown */
   startGames() {
-    if (gameState.stage !== 'setup') return;
-    if (!Cast.data.followed.length) { UI.toast('Follow at least one tribute first', 'bad'); document.getElementById('follow-pick').scrollIntoView({ behavior: 'smooth' }); return; }
+    if (!Lobby.isOpen() || Room.isGuest()) return;
+    if (!Room.canStart()) { UI.toast('Wait for at least one other player, or allow solo play', 'bad'); return; }
+    const picks = Lobby.picks();
+    Cast.data.slots = Cast.buildSlots(picks);
+    const me = Room.me(); Cast.data.favourite = me ? me.favourite : Cast.data.favourite;
+    const settings = { ...Lobby.settings(), customArena: typeof Arenas !== 'undefined' ? Arenas.exportFor(Cast.data.arena) : null };
+    if (!Room.start(Cast.data.slots, settings)) { UI.toast('Could not reach the relay — try again', 'bad'); return; }
     Cast.save();
-    Setup.applyToState();
-    Setup.hide();
-    MapTexture.ensure();
-    this.setupWorld();
+    this.beginGames();
     logEvent(`The Reaping is complete. 24 tributes rise into the ${arenaDef().label} arena.`, 'system');
+  },
+  beginGames() {
+    this.applyToState();
+    this.defaultCameras();
+    Lobby.hide(); Home.hide();
+    gameState = createInitialState(gameState);
+    this.applyToState(); this.defaultCameras();
+    MapTexture.ensure();
+    Camera.updateScale();
+    this.setupWorld();
+    Replay.reset();
+    UI.onReset();
     Phases.startCountdown();
     UI.setScreen('arena');
     UI.renderAll();
     requestAnimationFrame(() => Camera.resize());
   },
+  /* guest: the host started (or we rejoined running Games) */
+  beginAsGuest(cast, rejoin) {
+    if (Array.isArray(cast) && cast.length === CONFIG.TRIBUTE_COUNT) Cast.data.slots = cast.map(s => ({ ...s, stats: Cast.normalizeStats(s.stats) }));
+    this.applyToState(); this.defaultCameras();
+    gameState = createInitialState(gameState);
+    this.applyToState(); this.defaultCameras();
+    MapTexture.ensure(); Camera.updateScale();
+    this.setupWorld();
+    Replay.reset(); UI.onReset();
+    if (rejoin) { gameState.stage = 'bloodbath'; gameState.countdown = null; Room.restoreGuest(); Cameras.rebuild(); UI.toast('Welcome back — your coins and bets were restored', 'good'); }
+    else Phases.startCountdown();
+    UI.setScreen('arena'); UI.renderAll();
+    requestAnimationFrame(() => Camera.resize());
+  },
 
-  /* sameSetup: skip the setup screen and go straight to the countdown */
+  /* same cast, new Games (victory → play again / expo auto restart) */
   reset(reason, sameSetup) {
+    if (Room.isGuest()) return;
+    if (!sameSetup) { this.backToLobby(); return; }
     Room.emit('restart');
     gameState = createInitialState(gameState);
-    Setup.applyToState();
+    this.applyToState();
     Camera.updateScale();
     this.setupWorld();
     if (reason) logEvent(reason, 'system');
     Replay.reset();
     UI.onReset();
-    if (sameSetup) { Phases.startCountdown(); UI.setScreen('arena'); }
-    else { gameState.stage = 'setup'; Setup.show(); }
+    Phases.startCountdown(); UI.setScreen('arena');
+    Sync.flush();
   },
-  newSetup() { this.reset('Back to the setup screen', false); },
+  newSetup() { this.backToLobby(); },
+  backToLobby() {
+    if (Room.isHost() || Room.isSolo()) Room.reopen();
+    gameState = createInitialState(gameState);
+    this.applyToState();
+    this.setupWorld();
+    Replay.reset();
+    UI.onReset();
+    gameState.stage = 'setup';
+    Lobby.show();
+  },
+  toHome() {
+    gameState = createInitialState(gameState);
+    this.applyToState(); this.setupWorld(); Replay.reset(); UI.onReset();
+    gameState.stage = 'setup';
+    Lobby.hide(); Home.show();
+  },
 
-  togglePause() { if (!Phases.running()) return; gameState.paused = !gameState.paused; logEvent(gameState.paused ? 'Games paused' : 'Games resumed', 'system'); },
-  setSpeed(s) { if (s === 0) { if (Phases.running()) gameState.paused = true; return; } if (CONFIG.SPEEDS.includes(s)) { gameState.speed = s; gameState.paused = false; } },
+  togglePause() { if (!Phases.running() || Room.isGuest()) return; gameState.paused = !gameState.paused; logEvent(gameState.paused ? 'Games paused' : 'Games resumed', 'system'); },
+  setSpeed(s) { if (Room.isGuest()) return; if (s === 0) { if (Phases.running()) gameState.paused = true; return; } if (CONFIG.SPEEDS.includes(s)) { gameState.speed = s; gameState.paused = false; } },
   minutesPerSecond() { return CONFIG.MINUTES_PER_REAL_SECOND * settingMult('minutes'); },
 
   noteActivity() {
@@ -152,7 +216,7 @@ const Game = {
     this.lastTs = ts; this.nowS += real;
     try {
       this.step(real);
-      if (UI.isScreen('arena') || Share.isSpectator() || Room.isGuest()) MapRenderer.render(this.nowS);
+      if (UI.isScreen('arena') && !Lobby.isOpen() && !document.body.classList.contains('in-home')) MapRenderer.render(this.nowS);
       Cameras.render(this.nowS, real);
       Replay.tick(this.nowS, real);
       UI.tick(real);
@@ -161,7 +225,7 @@ const Game = {
   },
 
   step(real) {
-    if (Share.isSpectator() || Room.isGuest()) { Share.spectatorStep(real); NPC.updateVisual(real); Effects.update(real); Recap.updateConfetti(real); gameState.cannonFlash = Math.max(0, gameState.cannonFlash - real * 1.6); if (gameState.liveFight && !Betting.liveFight()) { /* window closed */ } return; }
+    if (Room.isGuest()) { Sync.guestStep(real); NPC.updateVisual(real); Effects.update(real); gameState.cannonFlash = Math.max(0, gameState.cannonFlash - real * 1.6); Room.tick(real); return; }
     const sim = isSimulating();
     const dt = sim ? real * gameState.speed * this.minutesPerSecond() : 0;
     if (sim) {
@@ -183,7 +247,7 @@ const Game = {
     if (gameState.recap.open) { gameState.recap.timer -= real; if (gameState.recap.timer <= 0) UI.hideRecap(); }
     if (gameState.stage === 'victory') this.updateVictory(real);
     this.updateAttract(real);
-    Share.tick(real);
+    Sync.tick(real);
     Room.tick(real);
   },
 
@@ -211,6 +275,7 @@ const Game = {
     if (winner) { gameState.selectedTributeId = winner.id; Effects.sparkle(winner.x, winner.y, '#e6b03e'); Feed.push('victory', { A: winner }); }
     Phases.set('victory', winner ? 'WE HAVE A VICTOR' : 'NO VICTOR', winner ? winner.name + ' of District ' + winner.district : 'The arena fell silent');
     Betting.onVictory(winner);
+    Room.end();
     UI.hideRecap();
     UI.showVictory(winner);
     UI.updateVictoryCountdown(CONFIG.VICTORY_RESTART_S);
@@ -221,7 +286,7 @@ const Game = {
     gameState.victory.countdown -= real;
     UI.updateVictoryCountdown(gameState.victory.countdown);
     if (Math.random() < real * 5) { const a = Math.random() * TAU, r = Math.random() * 500; Effects.sparkle(Math.cos(a) * r, Math.sin(a) * r, Util.pick(['#e6b03e', '#c0392b', '#3f8f4f', '#3b6ea5', '#f3edd8'])); }
-    if (gameState.victory.countdown <= 0) this.reset('New Games begin automatically', true);
+    if (gameState.victory.countdown <= 0 && (Room.isSolo() || gameState.attract.active || UI.isKiosk())) this.reset('New Games begin automatically', true);
   },
 
   /* ---- expo: keep things moving when nobody is around ---- */
@@ -230,7 +295,7 @@ const Game = {
     a.idle += real;
     if (gameState.stage === 'setup') {
       Cast.idleTimer += real;
-      if (Cast.idleTimer >= CONFIG.REAPING_AUTO_START_S && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { logEvent('Nobody at the console — the Games start automatically', 'system'); this.startGames(); }
+      if (Lobby.isOpen() && Room.isSolo() && Cast.idleTimer >= CONFIG.REAPING_AUTO_START_S && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) { logEvent('Nobody at the console — the Games start automatically', 'system'); this.startGames(); }
       return;
     }
     if (!a.active && a.idle >= CONFIG.ATTRACT_IDLE_S) { a.active = true; logEvent('Auto pilot: the Games continue on their own', 'system'); }

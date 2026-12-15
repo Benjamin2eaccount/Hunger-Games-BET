@@ -71,19 +71,22 @@ const Cameras = (() => {
     $('cam-swap').classList.remove('hidden');
   }
   function closeChooser() { $('cam-swap').classList.add('hidden'); swapSlot = -1; addMode = false; }
-  function persist() { Cast.data.followed = gameState.followed.slice(); Cast.save(); UI.markDirty('tributes'); rebuild(); }
+  function allowed() { if (Room.banned('cameras')) { UI.toast('The host switched camera changes off for you', 'bad'); Sound.deny(); return false; } return true; }
+  function persist() { Cast.data.followed = gameState.followed.slice(); UI.markDirty('tributes'); rebuild(); Room.onLocalChange(); }
   function add(key) {
+    if (!allowed()) return;
     if (gameState.followed.length >= CONFIG.MAX_FOLLOW) { UI.toast(`You can follow ${CONFIG.MAX_FOLLOW} tributes at most`, 'bad'); return; }
     if (gameState.followed.includes(key)) return;
     gameState.followed.push(key); persist();
     const t = gameState.tributes.find(x => x.slotKey === key); if (t) UI.toast(`Camera ${gameState.followed.length} now follows ${t.name}`, 'info');
   }
   function remove(i) {
+    if (!allowed()) return;
     if (gameState.followed.length <= 1) { UI.toast('Keep at least one camera', 'bad'); return; }
     gameState.followed.splice(i, 1); if (focus === i) focus = -1; persist();
   }
   function swap(i, key) {
-    if (i < 0) return;
+    if (i < 0 || !allowed()) return;
     gameState.followed[i] = key; persist();
     const t = gameState.tributes.find(x => x.slotKey === key);
     if (t) { UI.toast(`Camera ${i + 1} now follows ${t.name}`, 'info'); logEvent(`Camera ${i + 1} switched to ${t.name}`, 'system'); }
@@ -133,10 +136,11 @@ const Cameras = (() => {
       if (!el) continue;
       if (!t) { el.innerHTML = `<div class="cam-top"><span class="cam-tag">CAM ${i + 1}</span><span class="cam-tag off">no tribute</span></div><div class="cam-bottom"><div class="cam-actions"><button class="btn small" data-cam-action="swap" data-slot="${i}">Pick a tribute</button><button class="btn small" data-cam-action="remove" data-slot="${i}">×</button></div></div>`; continue; }
       const st = NPC.status(t), alive = t.status === 'alive';
+      el.parentElement.style.borderColor = alive ? NPC.colorOf(t.district) : '';
       el.innerHTML = `
         <div class="cam-top"><span class="cam-tag">CAM ${i + 1} · <b>REC</b></span><span class="cam-tag ${alive ? '' : 'off'}">${esc(st)}</span></div>
         <div class="cam-bottom">
-          <div class="cam-id"><span class="sq">${t.district}</span><div><div class="cam-name">${esc(t.name)}</div><div class="cam-sub">District ${t.district} · ${alive ? esc(NPC.actionLabel(t)) : esc(Feed.hazardName(t.cause))} · ${t.eliminations} elim${t.eliminations === 1 ? '' : 's'}</div></div></div>
+          <div class="cam-id" style="border-left:6px solid ${NPC.colorOf(t.district)}"><span class="sq" style="background:${NPC.colorOf(t.district)};color:${NPC.inkOn(t.district)}">${t.district}</span><div><div class="cam-name">${esc(t.name)}</div><div class="cam-sub">District ${t.district} · ${alive ? esc(NPC.actionLabel(t)) : esc(Feed.hazardName(t.cause))} · ${t.eliminations} elim${t.eliminations === 1 ? '' : 's'}</div></div></div>
           ${alive ? `<div class="cam-bars"><i title="health"><b style="width:${t.health}%;background:#c0392b"></b></i><i title="energy"><b style="width:${t.energy}%;background:#e6b03e"></b></i><i title="food"><b style="width:${100 - t.hunger}%;background:#3f8f4f"></b></i><i title="water"><b style="width:${100 - t.thirst}%;background:#3b6ea5"></b></i></div>` : ''}
           <div class="cam-actions"><button class="btn small" data-cam-action="swap" data-slot="${i}">${alive ? 'Swap' : 'Replace'}</button><button class="btn small" data-cam-action="tribute" data-slot="${i}">File</button><button class="btn small" data-cam-action="remove" data-slot="${i}" title="Remove camera">×</button></div>
         </div>`;

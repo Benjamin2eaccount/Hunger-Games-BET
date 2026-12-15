@@ -38,11 +38,22 @@ const Sprite = {
     ctx.fillStyle = '#1d2330';
     ctx.fillRect(-4.5 * u, -7 * u, 3.5 * u, 7 * u + legA * 0.5);
     ctx.fillRect(1 * u, -7 * u, 3.5 * u, 7 * u - legA * 0.5);
-    // body
+    // body: district colour, outfit variant, district number on the shirt, tiny F/M marker on the shoulder
+    const ink = NPC.inkOn(t.district), variant = (f.outfit || 0) % CONFIG.OUTFIT_VARIANTS;
     ctx.fillStyle = '#1d2330'; ctx.fillRect(-6.5 * u, -16.5 * u, 13 * u, 10.5 * u);
     ctx.fillStyle = body; ctx.fillRect(-5.5 * u, -15.5 * u, 11 * u, 8.5 * u);
+    if (variant === 1) { ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(-5.5 * u, -11.5 * u, 11 * u, 1.6 * u); }
+    else if (variant === 2) { ctx.fillStyle = 'rgba(255,255,255,0.35)'; ctx.fillRect(-5.5 * u, -15.5 * u, 11 * u, 1.8 * u); }
+    if (h >= 20) {
+      ctx.save(); if (facing < 0) ctx.scale(-1, 1);
+      ctx.fillStyle = ink; ctx.font = 'bold ' + Math.max(7, Math.round(6.2 * u)) + 'px "JetBrains Mono", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(t.district), 0, -10.6 * u);
+      ctx.restore();
+      ctx.fillStyle = '#1d2330'; ctx.fillRect(2.2 * u, -15.5 * u, 3.3 * u, 3.3 * u);
+      ctx.fillStyle = t.gender === 'F' ? '#f3edd8' : '#e6b03e'; ctx.fillRect(2.7 * u, -15 * u, 2.3 * u, 2.3 * u);
+    }
     // alliance scarf
-    if (o.allianceColor) { ctx.fillStyle = o.allianceColor; ctx.fillRect(-5.5 * u, -15.5 * u, 11 * u, 2.2 * u); }
+    if (o.allianceColor) { ctx.fillStyle = o.allianceColor; ctx.fillRect(-5.5 * u, -7.6 * u, 11 * u, 1.4 * u); }
     // arms
     ctx.fillStyle = skin;
     const armUp = anim === 'celebrate' ? -8 * u : anim === 'fight' ? -3 * u : 0;

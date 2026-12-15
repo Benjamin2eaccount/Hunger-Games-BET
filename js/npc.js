@@ -4,9 +4,12 @@
    movement with gentle steering and idle pauses, fights with a
    PG "how", damage / elimination, smoothed display positions
    and sprite drawing. The player never controls tributes.
-   Stats (1–10, 5 = average): strength → fight odds and damage,
-   stealth → avoid hunters & encounters, survival → food, rest
-   and hazard damage, charm → sponsors and alliances.
+   Stats (1–10, 5 = average): strength → melee damage, aim →
+   ranged accuracy, speed → walking/fleeing, survival → needs and
+   hazard damage, swimming → water/floods, climbing → mountains/
+   mutts, crafting → traps/shelters, stealth → encounters/dodge,
+   charm → sponsors/alliances, luck → finds/crits, morale →
+   resilience (live morale drops when allies fall).
    ============================================================ */
 const NPC = (() => {
   const FEMALE = ['Vesper', 'Lyra', 'Calla', 'Odessa', 'Marigold', 'Tansy', 'Juniper', 'Seren', 'Wren', 'Thistle',
@@ -16,14 +19,15 @@ const NPC = (() => {
   const SURNAMES = ['Vale', 'Ashgrove', 'Quint', 'Harrow', 'Loom', 'Grainger', 'Tidewell', 'Forsythe', 'Pell', 'Marrow',
     'Oakhurst', 'Stonefield', 'Reedly', 'Cinderfall', 'Brightwater', 'Kessler', 'Thorncroft', 'Delacroix', 'Fairweather', 'Ironwood',
     'Sable', 'Larkspur', 'Wrenfield', 'Dunmore'];
-  const DISTRICT_COLORS = ['#ffd93d', '#ff8c42', '#ff5e7e', '#c56cf0', '#4fa3e3', '#5ad17a',
-    '#f368e0', '#48dbfb', '#feca57', '#ff9ff3', '#1dd1a1', '#ee5253'];
+  const DISTRICT_COLORS = CONFIG.DISTRICT_COLORS;
   const ACTION_LABEL = { wandering: 'Exploring', idle: 'Catching breath', resting: 'Hiding and resting', searching: 'Searching for supplies', fleeing: 'Fleeing danger',
     fighting: 'Fighting', stumbling: 'Stumbling in the dark', tangled: 'Trapped', following: 'Travelling with allies',
     grabbing: 'Grabbing supplies', drinking: 'Looking for water', eliminated: 'Eliminated' };
   const MOVING = ['wandering', 'following', 'fleeing', 'searching', 'stumbling', 'drinking'];
 
   function colorOf(district) { return DISTRICT_COLORS[(district - 1) % 12]; }
+  /* ink colour that reads on a district colour */
+  function inkOn(district) { const c = colorOf(district).slice(1), r = parseInt(c.slice(0, 2), 16), g = parseInt(c.slice(2, 4), 16), b = parseInt(c.slice(4, 6), 16); return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1d2330' : '#f3edd8'; }
   function actionLabel(t) { return ACTION_LABEL[t.action] || t.action; }
   function stat(t, k) { return (t.stats && t.stats[k]) || 5; }
   function statF(t, k, per) { return 1 + per * (stat(t, k) - 5); }
@@ -49,11 +53,11 @@ const NPC = (() => {
       const a = (i / CONFIG.TRIBUTE_COUNT) * TAU, r = Util.randRange(CONFIG.SPAWN_RADIUS);
       const stats = { ...s.stats };
       if (modOn('careers') && CONFIG.CAREER_DISTRICTS.includes(s.district)) stats.strength = Math.min(10, stats.strength + 2);
-      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      const x = CORN.x + Math.cos(a) * r, y = CORN.y + Math.sin(a) * r;
       list.push({
-        id: nextId(), district: s.district, gender: s.gender, name: s.name, stats, look: s.look || null, slotKey: 'D' + s.district + s.gender,
+        id: nextId(), district: s.district, gender: s.gender, name: s.name, stats, look: s.look || null, slotKey: 'D' + s.district + s.gender, player: s.player || null,
         x, y, dx: x, dy: y, heading: a, facing: Math.cos(a) >= 0 ? 1 : -1,
-        health: 100, hunger: Util.rand(0, 20), thirst: Util.rand(0, 20), energy: 100, status: 'alive', inventory: [],
+        health: 100, hunger: Util.rand(0, 20), thirst: Util.rand(0, 20), energy: 100, morale: Util.clamp(CONFIG.MORALE.base + CONFIG.MORALE.perStat * ((stats.morale || 5) - 5), 10, 100), status: 'alive', inventory: [],
         action: 'idle', target: null, idleUntil: 0, retargetAt: 0,
         speed: CONFIG.TRIBUTE_SPEED + Util.rand(-CONFIG.SPEED_VARIANCE, CONFIG.SPEED_VARIANCE),
         homeSector: s.district, fleeTimer: 0, fleeTarget: null,
@@ -107,7 +111,13 @@ const NPC = (() => {
     if (t.hunger > CONFIG.STARVE_THRESHOLD) damage(t, CONFIG.STARVE_DAMAGE * dt, 'ran out of food', true);
     if (t.thirst > N.thirstThreshold) damage(t, N.thirstDamage * dt, 'ran out of water', true);
     t.lastHit = Math.max(0, t.lastHit - dt);
+    const mb = Util.clamp(CONFIG.MORALE.base + CONFIG.MORALE.perStat * (stat(t, 'morale') - 5), 10, 100);
+    if (t.morale == null) t.morale = mb;
+    if (t.morale < mb) t.morale = Math.min(mb, t.morale + CONFIG.MORALE.recoverPerMin * dt * statF(t, 'morale', 0.1));
   }
+  function moraleF(t, lo, span) { return lo + span * Util.clamp((t.morale == null ? 50 : t.morale) / 100, 0, 1); }
+  /* an ally fell: morale drops (less for resilient tributes) */
+  function onAllyLost(t) { t.morale = Math.max(0, (t.morale == null ? 50 : t.morale) - CONFIG.MORALE.allyLoss * statF(t, 'morale', -0.06)); }
 
   function insideHazard(t, h) {
     if (h.kind === 'sector') return h.sectors.includes(Geo.sectorAt(t.x, t.y));
@@ -123,7 +133,7 @@ const NPC = (() => {
       let near = inside;
       if (h.kind === 'circle') { const d = Util.dist(t.x, t.y, h.x, h.y); near = d < h.r + margin; if (inside && h.push) { const nx = (t.x - h.x) / (d || 1), ny = (t.y - h.y) / (d || 1); t.x += nx * h.push * dt; t.y += ny * h.push * dt; } }
       else if (h.kind === 'outside') near = Math.hypot(t.x, t.y) > h.r - margin;
-      if (inside && h.dmg > 0) { damage(t, h.dmg * dt * statF(t, 'survival', -0.05), h.cause, true); if (t.status !== 'alive') return; }
+      if (inside && h.dmg > 0) { const resist = h.resist === 'swimming' ? statF(t, 'swimming', -CONFIG.STAT_EFFECT.swimFlood) : h.resist === 'climbing' ? statF(t, 'climbing', -CONFIG.STAT_EFFECT.climbMutts) : statF(t, 'survival', -0.05); damage(t, h.dmg * dt * Math.max(0.3, resist), h.cause, true); if (t.status !== 'alive') return; }
       if (near) threatened = true;
     }
     if (threatened && t.action !== 'fleeing' && t.stunned <= 0) startFlee(t, hazards);
@@ -147,7 +157,14 @@ const NPC = (() => {
     t.action = 'fleeing';
   }
 
-  function moveSpeed(t) { return t.speed * settingMult('speed') * (t.energy < 15 ? CONFIG.NEEDS.exhaustedSpeed : 1) * (t.hunger > CONFIG.STARVE_THRESHOLD ? 0.7 : 1); }
+  function terrainMult(t) {
+    const E = CONFIG.STAT_EFFECT, b = Geo.biomeAt(t.x, t.y), kind = Geo.kindAt(t.x, t.y);
+    if (b === 'mountain') return Util.clamp(CONFIG.TERRAIN_SPEED.mountain * statF(t, 'climbing', E.climbMountain), 0.4, 1.1);
+    if (kind === 'water') return Util.clamp(CONFIG.TERRAIN_SPEED.water * statF(t, 'swimming', E.swimWater), 0.3, 1.1);
+    if (kind === 'wet') return Util.clamp(CONFIG.TERRAIN_SPEED.wet * statF(t, 'swimming', E.swimWater * 0.4), 0.5, 1.1);
+    return CONFIG.TERRAIN_SPEED.dry;
+  }
+  function moveSpeed(t) { return t.speed * settingMult('speed') * statF(t, 'speed', CONFIG.STAT_EFFECT.speedMove) * terrainMult(t) * (t.energy < 15 ? CONFIG.NEEDS.exhaustedSpeed : 1) * (t.hunger > CONFIG.STARVE_THRESHOLD ? 0.7 : 1); }
 
   function decideAndMove(t, dt, light) {
     if (t.stunned > 0) { t.stunned -= dt; t.action = 'tangled'; if (t.stunned <= 0) startIdle(t, 2, 5); return; }
@@ -167,7 +184,7 @@ const NPC = (() => {
     if (t.action === 'fleeing') {
       t.fleeTimer -= dt;
       if (t.fleeTimer <= 0 || arrived(t, t.fleeTarget)) startIdle(t, 5, 15);
-      else steer(t, t.fleeTarget, moveSpeed(t) * CONFIG.FLEE_SPEED_MULT, dt);
+      else steer(t, t.fleeTarget, moveSpeed(t) * CONFIG.FLEE_SPEED_MULT * statF(t, 'speed', CONFIG.STAT_EFFECT.speedFlee), dt);
       return;
     }
 
@@ -178,12 +195,12 @@ const NPC = (() => {
     if (wantsRest && t.action !== 'resting' && !gameState.feast && Math.random() < CONFIG.REST_RATE_AT_NIGHT * dt * (t.energy < 10 ? 3 : 1)) { t.action = 'resting'; t.target = null; }
     if ((!wantsRest || gameState.feast) && t.action === 'resting' && (t.energy > 60 || !night) && !night) startIdle(t, 3, 10);
     if (t.action === 'resting') {
-      const bonus = (t.inventory.includes('sleeping bag') || t.inventory.includes('blanket') ? 2 : 1) * statF(t, 'survival', 0.1);
+      const bonus = (t.inventory.includes('sleeping bag') || t.inventory.includes('blanket') ? 2 : 1) * statF(t, 'survival', 0.1) * statF(t, 'crafting', CONFIG.STAT_EFFECT.craftRest) * moraleF(t, CONFIG.MORALE.restMin, CONFIG.MORALE.restSpan);
       t.health = Math.min(100, t.health + CONFIG.REST_REGEN * dt * bonus);
       return;
     }
 
-    if (gameState.feast && Math.hypot(t.x, t.y) < CORN_R + 160) { Betting.onFeastArrival(t); if (Math.random() < CONFIG.FEAST_GRAB_CHANCE * dt && t.inventory.length < 6) grab(t); }
+    if (gameState.feast && Geo.cornDist(t.x, t.y) < CORN_R + 160) { Betting.onFeastArrival(t); if (Math.random() < CONFIG.FEAST_GRAB_CHANCE * dt && t.inventory.length < 6) grab(t); }
 
     if (t.action === 'idle') { if (gameState.elapsed >= t.idleUntil) pickTarget(t); return; }
     if (!t.target) { pickTarget(t); return; }
@@ -213,12 +230,12 @@ const NPC = (() => {
   }
 
   function bloodbath(t, dt) {
-    const near = Math.hypot(t.x, t.y) < CORN_R + 120;
+    const near = Geo.cornDist(t.x, t.y) < CORN_R + 120;
     if (near && Math.random() < CONFIG.BLOODBATH_GRAB_CHANCE * dt && t.inventory.length < 4) grab(t);
     if (t.action === 'idle') { if (gameState.elapsed >= t.idleUntil) t.target = null; else return; }
     if (!t.target) {
       const a = Math.random() * TAU, r = Math.random() < 0.6 ? CORN_R + Math.random() * 100 : Math.random() * CONFIG.BLOODBATH_RADIUS;
-      t.target = { x: Math.cos(a) * r, y: Math.sin(a) * r };
+      t.target = { x: CORN.x + Math.cos(a) * r, y: CORN.y + Math.sin(a) * r };
       t.action = r < CORN_R + 100 ? 'grabbing' : 'wandering';
     }
     if (arrived(t, t.target)) { startIdle(t, CONFIG.MOVE.bloodbathIdleMin[0], CONFIG.MOVE.bloodbathIdleMin[1]); return; }
@@ -232,13 +249,16 @@ const NPC = (() => {
   }
 
   function forage(t) {
-    const N = CONFIG.NEEDS, kind = Geo.biomeKind(Geo.sectorAt(t.x, t.y));
+    const N = CONFIG.NEEDS, E = CONFIG.STAT_EFFECT, kind = Geo.kindAt(t.x, t.y);
+    // lucky tributes stumble on supplies; crafty ones build traps and nets
+    if (Math.random() < 0.06 * statF(t, 'luck', E.luckFind) && t.inventory.length < 6) { const item = Util.pick(CONFIG.BLOODBATH_ITEMS); giveItem(t, item); Effects.text(t.x, t.y, '+ ' + item, '#ffd36b'); if (Math.random() < 0.6) Feed.push('item_found', { A: t, item, x: t.x, y: t.y }); }
+    else if (stat(t, 'crafting') >= 6 && Math.random() < E.craftChance * statF(t, 'crafting', 0.2) && !t.inventory.includes('trapkit') && !t.inventory.includes('net')) { const item = Math.random() < 0.6 ? 'trapkit' : 'net'; giveItem(t, item); Effects.text(t.x, t.y, 'crafted ' + item, '#ffd36b'); Feed.push('craft', { A: t, item, x: t.x, y: t.y }); }
     if (t.action === 'drinking') {
-      const chance = (N.waterFindChance[kind] || 0.3) * (modOn('scarceWater') ? 0.5 : 1);
+      const chance = (N.waterFindChance[kind] || 0.3) * (modOn('scarceWater') ? 0.5 : 1) * statF(t, 'swimming', 0.05);
       if (Math.random() < chance) { t.thirst = Math.max(0, t.thirst - N.drinkRelief); Effects.text(t.x, t.y, 'found water', '#4fa3e3'); }
       return;
     }
-    if (t.action === 'searching' && Math.random() < CONFIG.FOOD_FOUND_CHANCE * statF(t, 'survival', 0.08)) {
+    if (t.action === 'searching' && Math.random() < CONFIG.FOOD_FOUND_CHANCE * statF(t, 'survival', 0.08) * statF(t, 'luck', 0.04)) {
       if (modOn('poisonFood') && Math.random() < 0.25) { damage(t, 12, 'ate poisonous berries'); Effects.text(t.x, t.y, 'poison berries!', '#c56cf0'); if (t.status === 'alive') Feed.push('poison', { A: t, x: t.x, y: t.y }); }
       else { t.hunger = Math.max(0, t.hunger - CONFIG.FOOD_HUNGER_RELIEF); Effects.text(t.x, t.y, 'found food', '#5ad17a'); }
     }
@@ -260,12 +280,17 @@ const NPC = (() => {
     if (w) { const d = Math.hypot(t.target.x, t.target.y), lim = w.radius - 60; if (d > lim) { t.target.x *= lim / d; t.target.y *= lim / d; } }
     if (leader && leader.id !== t.id && Util.dist(t.x, t.y, leader.x, leader.y) > 220) { t.action = 'following'; t.target = { x: leader.x, y: leader.y }; }
   }
+  /* nearest wet/water cell on the biome grid (sampled on a coarse lattice) */
   function nearestWaterPoint(t) {
     let best = null, bd = Infinity;
-    for (let k = 1; k <= 12; k++) { const kind = Geo.biomeKind(k); if (kind === 'dry') continue; const c = Geo.center(k, 0.55); const d = Util.dist(t.x, t.y, c.x, c.y) * (kind === 'water' ? 1 : 1.6); if (d < bd) { bd = d; best = c; } }
-    return best ? { x: best.x + Util.rand(-80, 80), y: best.y + Util.rand(-80, 80) } : pointNear(t, 200);
+    for (let y = -ARENA_R + 60; y <= ARENA_R - 60; y += 90) for (let x = -ARENA_R + 60; x <= ARENA_R - 60; x += 90) {
+      if (Math.hypot(x, y) > ARENA_R - 60) continue;
+      const kind = Geo.kindAt(x, y); if (kind === 'dry') continue;
+      const d = Util.dist(t.x, t.y, x, y) * (kind === 'water' ? 1 : 1.6); if (d < bd) { bd = d; best = { x, y }; }
+    }
+    return best ? { x: best.x + Util.rand(-40, 40), y: best.y + Util.rand(-40, 40) } : pointNear(t, 200);
   }
-  function pointNearCornucopia() { const a = Math.random() * TAU, r = CORN_R + 20 + Math.random() * 120; return { x: Math.cos(a) * r, y: Math.sin(a) * r }; }
+  function pointNearCornucopia() { const a = Math.random() * TAU, r = CORN_R + 20 + Math.random() * 120; return { x: CORN.x + Math.cos(a) * r, y: CORN.y + Math.sin(a) * r }; }
   function pointNear(t, range) { const a = Math.random() * TAU, r = 60 + Math.random() * range; return { x: t.x + Math.cos(a) * r, y: t.y + Math.sin(a) * r }; }
   function arrived(t, p) { return !p || Util.dist(t.x, t.y, p.x, p.y) < 14; }
   function clampToArena(t) {
@@ -292,7 +317,7 @@ const NPC = (() => {
         const b = alive[j];
         if (!canFight(b) || (a.alliance && a.alliance === b.alliance)) continue;
         if (Util.dist(a.x, a.y, b.x, b.y) >= CONFIG.FIGHT_DISTANCE) continue;
-        const chance = CONFIG.FIGHT_CHANCE_PER_MIN * dt * fightMult(a, b) * statF(a, 'stealth', -0.05) * statF(b, 'stealth', -0.05);
+        const chance = CONFIG.FIGHT_CHANCE_PER_MIN * dt * fightMult(a, b) * statF(a, 'stealth', -0.05) * statF(b, 'stealth', -0.05) * (Geo.isCover(b.x, b.y) ? 0.8 : 1);
         if (Math.random() < chance) { startFight(a, b); break; }
       }
     }
@@ -328,11 +353,11 @@ const NPC = (() => {
     f.round++;
     // who attacks this round: alternate, the ambusher strikes first
     const attacker = f.round % 2 === 1 ? a : b, defender = attacker === a ? b : a;
-    const W = weaponDef(attacker), D = CONFIG.DUEL, kind = Geo.biomeKind(Geo.sectorAt(defender.x, defender.y)), biome = Geo.biomeOf(Geo.sectorAt(defender.x, defender.y));
-    const forest = ['forest', 'jungle', 'pines'].includes(biome), water = kind === 'water';
+    const W = weaponDef(attacker), D = CONFIG.DUEL, E = CONFIG.STAT_EFFECT, kind = Geo.kindAt(defender.x, defender.y), biome = Geo.biomeAt(defender.x, defender.y);
+    const forest = Geo.isCover(defender.x, defender.y), water = kind === 'water';
     attacker.facing = defender.x >= attacker.x ? 1 : -1; defender.facing = -attacker.facing;
     // flee check: a hurt defender may slip away (stealth + forest help)
-    if (defender.health < D.fleeHealth && Math.random() < D.fleeBase + 0.03 * (stat(defender, 'stealth') - 5) + (forest ? 0.1 : 0)) {
+    if (defender.health < D.fleeHealth && Math.random() < D.fleeBase + 0.03 * (stat(defender, 'stealth') - 5) + E.speedFleeDuel * (stat(defender, 'speed') - 5) + (forest ? 0.1 : 0) + (biome === 'mountain' ? 0.03 * (stat(defender, 'climbing') - 5) : 0)) {
       Feed.append(f.card, `${defender.name} slips away ${forest ? 'into the trees' : 'into the open'}, injured but alive.`);
       Effects.text(defender.x, defender.y, 'ESCAPES', '#f3edd8');
       endFight(f, 'fled', defender);
@@ -349,7 +374,8 @@ const NPC = (() => {
       damage(attacker, dmg, `lost a fight with ${c.name}`, true, c.id, 'with help from an ally');
       if (attacker.status !== 'alive') { endFight(f, 'over'); return; }
     }
-    const hitChance = Util.clamp(W.accuracy * statF(attacker, 'strength', 0.05) * (0.8 + 0.2 * attacker.energy / 100) * (f.bonus > 1 && f.round === 1 ? 1.25 : 1) - (water ? 0.1 : 0), 0.15, 0.95);
+    const skill = W.kind === 'ranged' ? statF(attacker, 'aim', E.aimAccuracy) : statF(attacker, 'strength', 0.05);
+    const hitChance = Util.clamp(W.accuracy * skill * moraleF(attacker, CONFIG.MORALE.fightMin, CONFIG.MORALE.fightSpan) * (0.8 + 0.2 * attacker.energy / 100) * (f.bonus > 1 && f.round === 1 ? 1.25 : 1) - (water ? 0.1 * (1 - 0.1 * (stat(attacker, 'swimming') - 5)) : 0), 0.15, 0.95);
     const dodge = Util.clamp(D.dodgeBase + 0.03 * (stat(defender, 'stealth') - 5) + (forest ? 0.1 : 0) - (water ? 0.08 : 0), 0.03, 0.6);
     const block = defender.inventory.includes('shield') ? CONFIG.WEAPONS.shield.block : 0;
     const roll = Math.random();
@@ -358,14 +384,14 @@ const NPC = (() => {
     if (roll < dodge) { line = `${defender.name} dodges ${attacker.name}'s ${W.key ? W.key : 'swing'}.`; Effects.text(defender.x, defender.y, 'DODGE', '#f3edd8'); Sound.whoosh(); }
     else if (roll < dodge + block) { line = `${defender.name} blocks with the shield. Clang!`; Effects.text(defender.x, defender.y, 'BLOCKED', '#8fd0ff'); Sound.thud(); }
     else if (Math.random() < hitChance) {
-      const crit = Math.random() < D.critChance;
+      const crit = Math.random() < D.critChance + E.luckCrit * (stat(attacker, 'luck') - 5);
       const dmg = Math.round(W.damage * statF(attacker, 'strength', 0.08) * Util.rand(0.8, 1.2) * (crit ? D.critMult : 1));
       const how = Util.pick(W.how);
       line = `${attacker.name} ${crit ? 'lands a CRITICAL hit ' : 'hits '}${how} — ${defender.name} takes ${dmg}.`;
       Effects.clash(defender.x, defender.y); Effects.text(defender.x, defender.y, (crit ? 'CRIT -' : '-') + dmg, crit ? '#e6b03e' : '#ff6b6b');
       Sound.clash();
       f.dealt[attacker.id] += dmg;
-      if (W.stun && defender.status === 'alive') { defender.stunned = W.stun; }
+      if (W.stun && defender.status === 'alive') { defender.stunned = W.stun + (stat(attacker, 'crafting') >= 7 ? 1 : 0); }
       defender.lastWeapon = W.key || 'none';
       damage(defender, dmg, `lost a fight with ${attacker.name}`, true, attacker.id, how);
       if (defender.status !== 'alive') { Feed.append(f.card, line); endFight(f, 'over'); return; }
@@ -433,7 +459,7 @@ const NPC = (() => {
   /* ---- hit testing & drawing (procedural sprites at the display position) ---- */
   function hitTest(sx, sy, radiusPx) {
     let best = null, bestD = radiusPx;
-    for (const t of gameState.tributes) { const [x, y] = Camera.toScreen(t.dx, t.dy), d = Math.hypot(x - sx, y - (sy + radiusPx * 0.6)); if (d < bestD) { best = t; bestD = d; } }
+    for (const t of gameState.tributes) { const [x, y] = t.rx != null ? [t.rx, t.ry] : Camera.toScreen(t.dx, t.dy), d = Math.hypot(x - sx, y - (sy + radiusPx * 0.6)); if (d < bestD) { best = t; bestD = d; } }
     return best;
   }
   function isFollowed(t) { return gameState.followed.includes(t.slotKey); }
@@ -448,38 +474,74 @@ const NPC = (() => {
     return 'idle';
   }
 
+  /* group tributes that stand within OVERLAP.clusterPx of each other (screen space) and spread each group on a ring */
+  function layout(alive) {
+    const O = CONFIG.OVERLAP, pts = alive.map(t => { const [sx, sy] = Camera.toScreen(t.dx, t.dy); return { t, sx, sy, g: -1 }; });
+    const groups = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (pts[i].g >= 0) continue;
+      const g = groups.length, stack = [i]; pts[i].g = g; const members = [];
+      while (stack.length) { const a = stack.pop(); members.push(pts[a]); for (let b = 0; b < pts.length; b++) if (pts[b].g < 0 && Math.hypot(pts[b].sx - pts[a].sx, pts[b].sy - pts[a].sy) < O.clusterPx) { pts[b].g = g; stack.push(b); } }
+      groups.push(members);
+    }
+    for (const m of groups) {
+      if (m.length === 1) { m[0].rx = m[0].sx; m[0].ry = m[0].sy; continue; }
+      const cx = m.reduce((s, p) => s + p.sx, 0) / m.length, cy = m.reduce((s, p) => s + p.sy, 0) / m.length;
+      const r = Math.max(O.ringMin, O.ringPer * m.length);
+      m.sort((a, b) => a.t.id - b.t.id);
+      m.forEach((p, k) => { const a = -Math.PI / 2 + k / m.length * TAU; p.rx = cx + Math.cos(a) * r; p.ry = cy + Math.sin(a) * r * 0.6; });
+    }
+    for (const p of pts) { p.t.rx = p.rx; p.t.ry = p.ry; }
+    return { pts, groups };
+  }
+
   function draw(ctx, nowS, list) {
-    const zoom = gameState.camera.zoom, h = Sprite.size(zoom), u = h / 24;
+    const zoom = gameState.camera.zoom, h = Sprite.size(zoom), u = h / 24, O = CONFIG.OVERLAP;
     const showNames = gameState.layers.names !== false && zoom >= CONFIG.NAME_TAG_ZOOM;
     const items = (list || gameState.tributes);
     ctx.save();
     if (gameState.blackout) ctx.globalAlpha = 0.45;
-    for (const t of items) if (t.status !== 'alive') { const [sx, sy] = Camera.toScreen(t.dx, t.dy); Sprite.star(ctx, sx, sy, 8 * u, t.district); }
-    const alive = items.filter(t => t.status === 'alive').sort((a, b) => a.dy - b.dy);
-    for (const t of alive) {
-      const [sx, sy] = Camera.toScreen(t.dx, t.dy);
+    for (const t of items) if (t.status !== 'alive') { t.rx = null; const [sx, sy] = Camera.toScreen(t.dx, t.dy); Sprite.star(ctx, sx, sy, 8 * u, t.district); }
+    const alive = items.filter(t => t.status === 'alive');
+    const { pts, groups } = layout(alive);
+    // draw order: by render y (nearer on top), followed / selected always last
+    const prio = p => (p.t.id === gameState.selectedTributeId ? 2 : isFollowed(p.t) ? 1 : 0);
+    pts.sort((a, b) => prio(a) - prio(b) || a.ry - b.ry);
+    for (const p of pts) {
+      const t = p.t, sx = p.rx, sy = p.ry;
       const selected = t.id === gameState.selectedTributeId, hovered = t.id === gameState.hoverTributeId, followed = isFollowed(t);
-      if (followed || selected || hovered) { ctx.strokeStyle = selected ? '#ffffff' : followed ? '#e6b03e' : '#f3edd8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(sx, sy, 9 * u, 3.5 * u, 0, 0, TAU); ctx.stroke(); }
+      if (followed || selected || hovered) { ctx.strokeStyle = selected ? '#ffffff' : followed ? O.outlineFollowed : '#f3edd8'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.ellipse(sx, sy, 9 * u, 3.5 * u, 0, 0, TAU); ctx.stroke(); }
       const al = t.alliance ? Alliances.byId(t.alliance) : null;
-      Sprite.draw(ctx, t, sx, sy, h, nowS, { anim: animOf(t), facing: t.facing, weapon: weaponOf(t), shield: t.inventory.includes('shield'), allianceColor: al ? al.color : null, hurt: t.hurtT > 0 });
+      if (followed) { ctx.save(); ctx.shadowColor = O.outlineFollowed; ctx.shadowBlur = 6; Sprite.draw(ctx, t, sx, sy, h, nowS, { anim: animOf(t), facing: t.facing, weapon: weaponOf(t), shield: t.inventory.includes('shield'), allianceColor: al ? al.color : null, hurt: t.hurtT > 0 }); ctx.restore(); }
+      else Sprite.draw(ctx, t, sx, sy, h, nowS, { anim: animOf(t), facing: t.facing, weapon: weaponOf(t), shield: t.inventory.includes('shield'), allianceColor: al ? al.color : null, hurt: t.hurtT > 0 });
       if (t.action === 'resting') Sprite.zzz(ctx, sx, sy, u, nowS);
-      // district badge at the feet
-      ctx.fillStyle = '#1d2330'; ctx.fillRect(sx + 4 * u, sy - 7 * u, 10 * u + 2, 9 * u + 2);
-      ctx.fillStyle = '#3b6ea5'; ctx.fillRect(sx + 4 * u + 1, sy - 7 * u + 1, 10 * u, 9 * u);
-      ctx.fillStyle = '#fff'; ctx.font = 'bold ' + Math.max(9, Math.round(7.5 * u)) + 'px "JetBrains Mono", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(String(t.district), sx + 9 * u + 1, sy - 2.5 * u + 1);
       if (t.health < 100) { const bw = 18 * u, bh = 3; ctx.fillStyle = '#1d2330'; ctx.fillRect(sx - bw / 2 - 1, sy - 35 * u - 1, bw + 2, bh + 2); ctx.fillStyle = t.health > 50 ? '#3f8f4f' : t.health > 25 ? '#e6b03e' : '#c0392b'; ctx.fillRect(sx - bw / 2, sy - 35 * u, bw * t.health / 100, bh); }
-      if (t.action === 'fleeing') { ctx.fillStyle = '#c0392b'; ctx.font = 'bold 12px "JetBrains Mono", monospace'; ctx.fillText('!', sx + 9 * u, sy - 32 * u); }
-      if (showNames || selected || hovered || followed) {
-        ctx.font = 'bold 12px "JetBrains Mono", monospace';
-        const name = t.name.split(' ')[0], tw = ctx.measureText(name).width + 10, ty = sy + 5 * u;
-        ctx.fillStyle = '#1d2330'; ctx.fillRect(sx - tw / 2 - 1, ty - 1, tw + 2, 17);
-        ctx.fillStyle = followed ? '#e6b03e' : '#f3edd8'; ctx.fillRect(sx - tw / 2, ty, tw, 15);
-        ctx.fillStyle = '#1d2330'; ctx.textBaseline = 'top'; ctx.fillText(name, sx, ty + 1); ctx.textBaseline = 'middle';
-      }
+      if (t.action === 'fleeing') { ctx.fillStyle = '#c0392b'; ctx.font = 'bold 12px "JetBrains Mono", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', sx + 9 * u, sy - 32 * u); }
     }
+    // name tags: one per group, collision-avoided (shift up when overlapping an earlier tag)
+    ctx.font = 'bold 12px "JetBrains Mono", monospace'; ctx.textAlign = 'center';
+    const tags = [];
+    for (const m of groups) {
+      const important = m.filter(p => p.t.id === gameState.selectedTributeId || p.t.id === gameState.hoverTributeId || isFollowed(p.t));
+      if (!showNames && !important.length) continue;
+      const lead = important[0] || m[0], first = lead.t.name.split(' ')[0];
+      const text = m.length > 1 ? `${first} + ${m.length - 1}` : first;
+      const cx = m.reduce((s, p) => s + p.rx, 0) / m.length, cy = Math.max(...m.map(p => p.ry));
+      tags.push({ text, x: cx, y: cy + 5 * u, w: ctx.measureText(text).width + 10, gold: important.some(p => isFollowed(p.t)), sel: important.length > 0 });
+    }
+    tags.sort((a, b) => a.y - b.y);
+    const placed = [];
+    for (const tg of tags) {
+      let guard = 0;
+      while (guard++ < 12 && placed.some(q => Math.abs(q.x - tg.x) < (q.w + tg.w) / 2 + 2 && Math.abs(q.y - tg.y) < O.tagH + O.tagGap)) tg.y -= O.tagH + O.tagGap;
+      placed.push(tg);
+      ctx.fillStyle = '#1d2330'; ctx.fillRect(tg.x - tg.w / 2 - 1, tg.y - 1, tg.w + 2, O.tagH);
+      ctx.fillStyle = tg.gold ? '#e6b03e' : '#f3edd8'; ctx.fillRect(tg.x - tg.w / 2, tg.y, tg.w, O.tagH - 2);
+      ctx.fillStyle = '#1d2330'; ctx.textBaseline = 'top'; ctx.fillText(tg.text, tg.x, tg.y + 1);
+    }
+    ctx.textBaseline = 'middle';
     ctx.restore();
   }
 
-  return { generate, randomName, update, updateVisual, damage, eliminate, hitTest, draw, colorOf, actionLabel, startFlee, stat, statF, giveItem, forceFight, status, weaponOf, nearHazard, isFollowed, animOf };
+  return { generate, randomName, update, updateVisual, damage, eliminate, hitTest, draw, colorOf, inkOn, actionLabel, onAllyLost, moraleF, terrainMult, startFlee, stat, statF, giveItem, forceFight, status, weaponOf, nearHazard, isFollowed, animOf };
 })();

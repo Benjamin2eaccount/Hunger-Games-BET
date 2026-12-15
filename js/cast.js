@@ -1,8 +1,10 @@
 /* ============================================================
-   cast.js — cartoon avatar generator and the cast data: 24
-   slots (name, look, stats) plus arena, modifiers, followed
-   tributes and the viewer's name, all saved in localStorage.
-   The setup screen itself lives in setup.js.
+   cast.js — cartoon avatar generator + the cast data. The
+   saved profile (name, sound, font size, last favourite
+   customisation, lobby settings) lives in localStorage; the 24
+   slots of the current Games are built by the host from the
+   lobby picks (custom favourites + random rest, fair stat
+   budget) and sent to every guest.
    ============================================================ */
 
 /* ---------- avatars: drawn from a hash of the name, with optional look overrides ---------- */
@@ -15,7 +17,8 @@ const Avatar = {
     const rnd = Util.seeded(Avatar.hash(t.name + '|' + t.district + t.gender));
     const pick = n => Math.floor(rnd() * n);
     const f = { skin: pick(Avatar.SKIN.length), hair: pick(Avatar.HAIR.length), hairStyle: pick(Avatar.STYLES), face: pick(Avatar.FACES), freckles: rnd() < 0.3, blush: rnd() < 0.4, brows: rnd() < 0.5 };
-    if (t.look) { for (const k of ['skin', 'hair', 'hairStyle', 'face']) if (t.look[k] != null) f[k] = t.look[k]; }
+    f.outfit = 0;
+    if (t.look) { for (const k of ['skin', 'hair', 'hairStyle', 'face', 'outfit']) if (t.look[k] != null) f[k] = t.look[k]; }
     f.eyes = f.face % 4; f.mouth = Math.floor(f.face / 4) % 4;
     return f;
   },
@@ -61,102 +64,89 @@ const Cast = {
   load() {
     let d = null;
     try { d = JSON.parse(localStorage.getItem(CONFIG.STORAGE_KEY)); } catch (e) { d = null; }
-    if (!d || !Array.isArray(d.slots) || d.slots.length !== 24) d = { slots: Cast.randomSlots() };
+    d = d && typeof d === 'object' ? d : {};
+    d.playerName = String(d.playerName || '').slice(0, CONFIG.LOBBY.nameMax);
+    d.sound = d.sound !== false;
+    d.fontSize = CONFIG.FONT_SIZES[d.fontSize] ? d.fontSize : 'normal';
     d.settings = { ...CONFIG.DEFAULT_SETTINGS, cartoon: true };
-    d.arena = CONFIG.ARENAS[d.arena] ? d.arena : CONFIG.DEFAULT_ARENA;
+    d.arena = Cast.arenaExists(d.arena) ? d.arena : CONFIG.DEFAULT_ARENA;
     const mods = {}; for (const k in CONFIG.MODIFIERS) mods[k] = d.modifiers && k in d.modifiers ? !!d.modifiers[k] : CONFIG.MODIFIERS[k].default;
     d.modifiers = mods;
-    d.followed = Array.isArray(d.followed) ? d.followed.slice(0, CONFIG.MAX_FOLLOW) : [];
-    d.playerName = String(d.playerName || '').slice(0, 20);
-    for (const s of d.slots) { s.stats = s.stats || Cast.randomStats(); s.name = String(s.name || '').slice(0, 24) || NPC.randomName(s.gender, new Set()); s.look = s.look || null; }
-    if (!d.followed.length) d.followed = d.slots.slice(0, CONFIG.FOLLOW_SLOTS).map(Cast.slotKey);
+    d.custom = d.custom && typeof d.custom === 'object' ? { name: String(d.custom.name || '').slice(0, CONFIG.LOBBY.tributeNameMax), look: d.custom.look || null, stats: Cast.normalizeStats(d.custom.stats) } : null;
+    d.favourite = typeof d.favourite === 'string' ? d.favourite : null;
+    d.customArenas = Array.isArray(d.customArenas) ? d.customArenas : [];
+    d.notify = d.notify && typeof d.notify === 'object' ? d.notify : null;
+    d.slots = Cast.randomSlots();            // placeholder cast until the lobby builds the real one
+    d.followed = [];
     Cast.data = d;
     return d;
   },
-  save() { try { localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(Cast.data)); } catch (e) { /* storage full or disabled */ } },
-  randomStats() { const o = {}; for (const k of CONFIG.STATS) o[k] = Util.randInt(CONFIG.STAT_RANGE[0], CONFIG.STAT_RANGE[1]); return o; },
-  randomSlots() {
-    const used = new Set(), slots = [];
-    for (let d = 1; d <= 12; d++) for (const g of ['F', 'M']) slots.push({ district: d, gender: g, name: NPC.randomName(g, used), stats: Cast.randomStats(), look: null });
-    return slots;
+  save() { try { const { slots, followed, ...rest } = Cast.data; localStorage.setItem(CONFIG.STORAGE_KEY, JSON.stringify(rest)); } catch (e) { /* storage full or disabled */ } },
+  saveSoon() { clearTimeout(Cast._saveT); Cast._saveT = setTimeout(() => Cast.save(), 400); },
+  arenaExists(key) { return !!(CONFIG.ARENAS[key] || (typeof Arenas !== 'undefined' && Arenas.get && Arenas.get(key))); },
+
+  /* ---- fair stats: every tribute's stats add up to the same budget ---- */
+  budget() { return CONFIG.STATS.length * CONFIG.STAT_BUDGET_PER_STAT; },
+  randomStats() {
+    const keys = CONFIG.STATS, o = {}, lo = CONFIG.STAT_MIN, hi = CONFIG.STAT_MAX;
+    for (const k of keys) o[k] = Util.randInt(CONFIG.STAT_RANGE[0], CONFIG.STAT_RANGE[1]);
+    return Cast.normalizeStats(o, lo, hi);
   },
-  randomizeAll() { const used = new Set(); for (const s of Cast.data.slots) { s.name = NPC.randomName(s.gender, used); s.stats = Cast.randomStats(); s.look = null; } Cast.save(); Cast.renderGrid(); },
-  assignClass(text) {
-    const names = text.split(/\r?\n|,|;/).map(n => n.trim()).filter(Boolean).slice(0, 24);
-    names.forEach((n, i) => { Cast.data.slots[i].name = n.slice(0, 24); });
-    Cast.save(); Cast.renderGrid();
-    UI.toast(names.length ? `${names.length} name${names.length > 1 ? 's' : ''} assigned` : 'No names found', names.length ? 'good' : 'bad');
+  /* clamp every stat to 1–10 and nudge values until the sum hits the budget */
+  normalizeStats(stats) {
+    const keys = CONFIG.STATS, lo = CONFIG.STAT_MIN, hi = CONFIG.STAT_MAX, B = Cast.budget(), o = {};
+    for (const k of keys) o[k] = Util.clamp(Math.round(Number(stats && stats[k]) || CONFIG.STAT_BUDGET_PER_STAT), lo, hi);
+    let sum = keys.reduce((s, k) => s + o[k], 0), guard = 0;
+    while (sum !== B && guard++ < 200) {
+      const k = Util.pick(keys);
+      if (sum > B && o[k] > lo) { o[k]--; sum--; } else if (sum < B && o[k] < hi) { o[k]++; sum++; }
+    }
+    return o;
   },
+  statsSum(stats) { return CONFIG.STATS.reduce((s, k) => s + (Number(stats && stats[k]) || 0), 0); },
+
+  /* ---- slots ---- */
   slotKey(s) { return 'D' + s.district + s.gender; },
   slotByKey(key) { return Cast.data.slots.find(s => Cast.slotKey(s) === key) || null; },
+  allSlotKeys() { const out = []; for (let d = 1; d <= 12; d++) for (const g of ['F', 'M']) out.push('D' + d + g); return out; },
+  parseKey(key) { const m = /^D(\d{1,2})([FM])$/.exec(key || ''); return m ? { district: Number(m[1]), gender: m[2] } : null; },
+  randomSlots() {
+    const used = new Set(), slots = [];
+    for (let d = 1; d <= 12; d++) for (const g of ['F', 'M']) slots.push({ district: d, gender: g, name: NPC.randomName(g, used), stats: Cast.randomStats(), look: null, player: null });
+    return slots;
+  },
+  /* picks: [{ slotKey, custom: { name, look, stats }, player }] → the 24 slots of these Games */
+  buildSlots(picks) {
+    const used = new Set(); for (const p of picks || []) if (p.custom && p.custom.name) used.add(p.custom.name);
+    const slots = Cast.randomSlots();
+    for (const s of slots) used.add(s.name);
+    for (const p of picks || []) {
+      const s = Cast.slotByKeyIn(slots, p.slotKey); if (!s) continue;
+      const c = p.custom || {};
+      s.name = String(c.name || '').trim().slice(0, CONFIG.LOBBY.tributeNameMax) || s.name;
+      s.look = c.look && typeof c.look === 'object' ? { ...c.look } : null;
+      s.stats = Cast.normalizeStats(c.stats || s.stats);
+      s.player = p.player || null;
+    }
+    return slots;
+  },
+  slotByKeyIn(slots, key) { return slots.find(s => Cast.slotKey(s) === key) || null; },
   applySettings() {
     const s = Cast.data.settings, O = CONFIG.SETTING_OPTIONS;
     gameState.settings = { ...s, m: { speed: O.arenaSize[s.arenaSize] || 1, minutes: O.dayLength[s.dayLength] || 1, events: O.eventFrequency[s.eventFrequency] || 1, damage: O.hazardDamage[s.hazardDamage] || 1 } };
   },
 
-  /* ---- cast grid on the setup screen ---- */
-  init() {
-    const $ = id => document.getElementById(id);
-    $('cast-random').addEventListener('click', () => { Cast.randomizeAll(); Sound.click(); });
-    $('cast-class-toggle').addEventListener('click', () => { $('cast-class').classList.toggle('hidden'); Sound.click(); });
-    $('cast-class-apply').addEventListener('click', () => { Cast.assignClass($('cast-class-text').value); $('cast-class').classList.add('hidden'); Sound.click(); });
-    const grid = $('cast-grid');
-    grid.addEventListener('input', e => {
-      const slot = e.target.closest('.slot'); if (!slot) return;
-      const s = Cast.data.slots[Number(slot.dataset.i)];
-      if (e.target.classList.contains('slot-name')) { s.name = e.target.value.slice(0, 24); Cast.drawSlot(slot, s); Setup.onCastChanged(); }
-      else if (e.target.dataset.stat) { s.stats[e.target.dataset.stat] = Number(e.target.value); Setup.onCastChanged(); }
-      Cast.saveSoon();
-    });
-    grid.addEventListener('click', e => {
-      const look = e.target.closest('[data-look]');
-      const slotEl = e.target.closest('.slot'); if (!slotEl) return;
-      const s = Cast.data.slots[Number(slotEl.dataset.i)];
-      if (look) {
-        s.look = s.look || {};
-        const base = Avatar.features({ name: s.name, district: s.district, gender: s.gender, look: s.look });
-        const k = look.dataset.look, dir = Number(look.dataset.dir);
-        const max = k === 'hairStyle' ? Avatar.STYLES : k === 'face' ? Avatar.FACES : k === 'skin' ? Avatar.SKIN.length : Avatar.HAIR.length;
-        s.look[k] = ((base[k] + dir) % max + max) % max;
-        Cast.drawSlot(slotEl, s); Cast.saveSoon(); Sound.click();
-        return;
-      }
-      if (e.target.closest('.slot-dice')) {
-        const used = new Set(Cast.data.slots.map(x => x.name));
-        s.name = NPC.randomName(s.gender, used); s.stats = Cast.randomStats(); s.look = null;
-        Cast.fillSlot(slotEl, s); Cast.save(); Setup.onCastChanged(); Sound.click();
-      }
-    });
+  /* ---- the favourite's customisation (shared with the lobby) ---- */
+  defaultCustom(slotKey) {
+    const p = Cast.parseKey(slotKey) || { district: 1, gender: 'F' };
+    return { name: NPC.randomName(p.gender, new Set()), look: null, stats: Cast.randomStats() };
   },
-  saveSoon() { clearTimeout(Cast._saveT); Cast._saveT = setTimeout(() => Cast.save(), 400); },
-  renderGrid() {
-    const grid = document.getElementById('cast-grid');
-    grid.innerHTML = Cast.data.slots.map((s, i) => `
-      <div class="slot" data-i="${i}">
-        <div class="slot-left">
-          <canvas class="slot-avatar" width="80" height="80"></canvas>
-          <div class="look"><button data-look="hairStyle" data-dir="-1" title="Hair">◀</button><span>HAIR</span><button data-look="hairStyle" data-dir="1" title="Hair">▶</button></div>
-          <div class="look"><button data-look="face" data-dir="-1" title="Face">◀</button><span>FACE</span><button data-look="face" data-dir="1" title="Face">▶</button></div>
-          <div class="look"><button data-look="skin" data-dir="-1" title="Colour">◀</button><span>TONE</span><button data-look="skin" data-dir="1" title="Colour">▶</button></div>
-          <div class="look"><button data-look="hair" data-dir="-1" title="Hair colour">◀</button><span>DYE</span><button data-look="hair" data-dir="1" title="Hair colour">▶</button></div>
-        </div>
-        <div class="slot-main">
-          <div class="slot-head"><span class="sq small">${s.district}</span><span class="eyebrow">${s.gender === 'F' ? 'F' : 'M'}</span>
-            <input class="slot-name" maxlength="24" value="${Util.escapeHtml(s.name)}" aria-label="Tribute name">
-            <button class="slot-dice" title="Random name, stats and look">🎲</button></div>
-          <div class="slot-stats">${CONFIG.STATS.map(k => `<label title="${k}"><span>${CONFIG.STAT_LABELS[k]}</span><input type="range" min="1" max="10" data-stat="${k}" value="${s.stats[k]}"></label>`).join('')}</div>
-        </div>
-      </div>`).join('');
-    grid.querySelectorAll('.slot').forEach(el => Cast.drawSlot(el, Cast.data.slots[Number(el.dataset.i)]));
-  },
-  fillSlot(el, s) {
-    el.querySelector('.slot-name').value = s.name;
-    el.querySelectorAll('input[data-stat]').forEach(inp => { inp.value = s.stats[inp.dataset.stat]; });
-    Cast.drawSlot(el, s);
-  },
-  drawSlot(el, s) {
-    const c = el.querySelector('.slot-avatar'), ctx = c.getContext('2d');
-    ctx.clearRect(0, 0, c.width, c.height);
-    Avatar.draw(ctx, 40, 40, 28, { name: s.name, district: s.district, gender: s.gender, look: s.look }, '#3b6ea5');
+  cycleLook(custom, slotKey, k, dir) {
+    const p = Cast.parseKey(slotKey) || { district: 1, gender: 'F' };
+    custom.look = custom.look || {};
+    const base = Avatar.features({ name: custom.name, district: p.district, gender: p.gender, look: custom.look });
+    const max = k === 'hairStyle' ? Avatar.STYLES : k === 'face' ? Avatar.FACES : k === 'skin' ? Avatar.SKIN.length : k === 'outfit' ? CONFIG.OUTFIT_VARIANTS : Avatar.HAIR.length;
+    custom.look[k] = (((base[k] || 0) + dir) % max + max) % max;
+    return custom;
   },
 };

@@ -52,7 +52,7 @@ const Phases = (() => {
       Sound.gong();
       set('bloodbath', 'THE BLOODBATH', 'Grab what you can at the Cornucopia');
       Feed.push('bloodbath', { x: 0, y: 0 });
-      Share.tick(99);
+      Sync.flush();
     }
   }
 
@@ -64,9 +64,9 @@ const Phases = (() => {
     gameState.feast = { remaining: CONFIG.FEAST_DURATION_MIN, items: Array.from({ length: 6 }, () => Util.pick(CONFIG.BLOODBATH_ITEMS)) };
     gameState.stats.feasts++;
     set('feast', 'A FEAST IS CALLED', 'Supplies appear at the Cornucopia');
-    Feed.push('feast', { x: 0, y: 0 });
+    Feed.push('feast', { x: CORN.x, y: CORN.y });
     Betting.onFeastStart();
-    Replay.mark('A feast is called at the Cornucopia', 0, 0, 'feast');
+    Replay.mark('A feast is called at the Cornucopia', CORN.x, CORN.y, 'feast');
     Sound.chime(); Sound.gong();
     return true;
   }
@@ -97,7 +97,7 @@ const Phases = (() => {
   function drawGround(ctx, nowS) {
     const f = gameState.feast;
     if (!f) return;
-    const [sx, sy] = Camera.toScreen(0, 0), s = Camera.s(1);
+    const [sx, sy] = Camera.toScreen(CORN.x, CORN.y), s = Camera.s(1);
     ctx.save(); ctx.translate(sx, sy);
     ctx.fillStyle = '#8a5a0e'; ctx.strokeStyle = '#4f3306'; ctx.lineWidth = 3;
     ctx.fillRect(-90 * s, -28 * s, 180 * s, 56 * s); ctx.strokeRect(-90 * s, -28 * s, 180 * s, 56 * s);

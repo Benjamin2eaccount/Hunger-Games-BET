@@ -29,6 +29,7 @@ const Feed = (() => {
     lost: ['{A} gets hopelessly lost in {sector} and ends up where they started.', '{A} walks in circles for an hour in {sector}.'],
     sing: ['{A} sings loudly to keep spirits up. The birds leave.', '{A} hums the district anthem. Badly.'],
     item_found: ['{A} finds a {item} hidden under a rock in {sector}.', '{A} digs up a {item}. Lucky!'],
+    craft: ['{A} crafts a {item} out of sticks and vines in {sector}.', '{A} spends an hour tinkering and ends up with a {item}.'],
     grab: ['{A} grabs a {item} from the Cornucopia.', '{A} sprints to the Cornucopia and snatches a {item}.'],
     gift: ['A silver parachute from {source} brings {A} {item}.', '{A} receives {item} from {source} and does a happy dance.'],
     trap: ['{A} walks right into the {hazard}.', 'The {hazard} goes off. {A} is not amused.'],
@@ -60,7 +61,7 @@ const Feed = (() => {
     'caught by the closing wall of fire': 'wall of fire', 'ran out of food': 'hunger', 'stepped on a landmine': 'landmine', 'hit by a falling tree': 'falling tree',
     'fell into a pit trap': 'pit trap', 'tangled in a net trap': 'net trap', 'zapped by the electrified fence': 'electrified fence', 'flattened by a rolling boulder': 'boulder slide' };
   const PROP = { fight_start: 'star', fight_win: 'star', eliminated_by: 'poof', eliminated_hazard: 'poof', alliance_form: 'heart', alliance_join: 'heart', betrayal: 'broken',
-    alliance_leave: 'broken', rumor: 'note', rumor_shrug: 'note', jealous: 'broken', share: 'bag', hunt: 'tools', meal: 'bag', scary: 'moon', handshake: 'heart', braid: 'heart', poison: 'question', duel: 'star', feast_first: 'table',
+    alliance_leave: 'broken', rumor: 'note', craft: 'tools', rumor_shrug: 'note', jealous: 'broken', share: 'bag', hunt: 'tools', meal: 'bag', scary: 'moon', handshake: 'heart', braid: 'heart', poison: 'question', duel: 'star', feast_first: 'table',
     steal: 'bag', water: 'drops', sleep: 'zzz', lost: 'question', sing: 'notes', item_found: 'bag', grab: 'bag', gift: 'parachute', trap: 'star', event: 'flames',
     lightning: 'bolt', shelter: 'tree', rocks: 'tree', squirrel: 'tree', fish: 'drops', mapdraw: 'question', dance: 'notes', stars: 'moon', story: 'zzz', rock: 'bag',
     speech: 'notes', stick: 'tools', frog: 'question', bloodbath: 'corn', feast: 'table', finale: 'wall', night: 'moon', day: 'sun', victory: 'crown' };
@@ -109,6 +110,7 @@ const Feed = (() => {
     gameState.feed.unshift(card);
     if (gameState.feed.length > CONFIG.FEED_MAX) gameState.feed.length = CONFIG.FEED_MAX;
     UI.markDirty('feed');
+    if (typeof Notify !== 'undefined') Notify.consider(card);
     return card;
   }
 
@@ -129,6 +131,7 @@ const Feed = (() => {
     if (!fresh.length) return;
     gameState.feed = fresh.concat(gameState.feed).sort((a, b) => b.id - a.id).slice(0, CONFIG.FEED_MAX);
     UI.markDirty('feed');
+    if (typeof Notify !== 'undefined') for (const c of fresh.slice(0, 3)) Notify.consider(c);
   }
 
   /* ---- flavour events: slice-of-life moments with small effects ---- */

@@ -27,7 +27,7 @@ const Recap = (() => {
     const s = summary();
     const av = $('victory-avatar'), ctx = av.getContext('2d');
     ctx.clearRect(0, 0, av.width, av.height);
-    if (winner) Avatar.draw(ctx, 70, 70, 50, winner, '#3b6ea5');
+    if (winner) Avatar.draw(ctx, 70, 70, 50, winner, NPC.colorOf(winner.district));
     $('victory-name').textContent = winner ? winner.name : 'No victor';
     $('victory-sub').textContent = winner ? `District ${winner.district} · last tribute standing after ${gameState.time.day} day${gameState.time.day > 1 ? 's' : ''}` : 'The arena has fallen silent';
     $('v-elims').textContent = s.topKiller ? `${s.topKiller.name} · ${s.topKiller.eliminations}` : 'The arena did it all';
@@ -70,7 +70,7 @@ const Recap = (() => {
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillStyle = '#4a5163'; ctx.font = '18px Silkscreen, monospace'; ctx.fillText(CONFIG.GAMES_TITLE.toUpperCase() + ' · CAPITOL VIEWER RECAP', S / 2, 90);
     ctx.fillStyle = '#1d2330'; ctx.font = 'bold 44px Silkscreen, monospace'; ctx.fillText(w ? 'WE HAVE A VICTOR' : 'NO VICTOR', S / 2, 150);
-    if (w) Avatar.draw(ctx, S / 2, 310, 110, w, '#3b6ea5');
+    if (w) Avatar.draw(ctx, S / 2, 310, 110, w, NPC.colorOf(w.district));
     ctx.fillStyle = '#1d2330'; ctx.font = 'bold 48px "JetBrains Mono", monospace'; ctx.fillText(w ? w.name : 'The arena fell silent', S / 2, 470);
     ctx.fillStyle = '#4a5163'; ctx.font = '26px "JetBrains Mono", monospace'; ctx.fillText(w ? `District ${w.district} · ${gameState.time.day} day${gameState.time.day > 1 ? 's' : ''} · ${arenaDef().label} arena` : '', S / 2, 512);
     const tile = (x, y, label, text) => { ctx.fillStyle = '#1d2330'; ctx.fillRect(x + 6, y + 6, 440, 110); ctx.fillStyle = '#fbf7ea'; ctx.fillRect(x, y, 440, 110); ctx.strokeStyle = '#1d2330'; ctx.lineWidth = 4; ctx.strokeRect(x, y, 440, 110); ctx.textAlign = 'left'; ctx.fillStyle = '#4a5163'; ctx.font = '14px Silkscreen, monospace'; ctx.fillText(label, x + 18, y + 30); ctx.fillStyle = '#1d2330'; ctx.font = 'bold 26px "JetBrains Mono", monospace'; ctx.fillText(text, x + 18, y + 72); };

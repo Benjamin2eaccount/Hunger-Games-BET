@@ -1,6 +1,9 @@
 /* ============================================================
-   gifts.js — sponsor parachutes: anonymous Capitol sponsors drop
-   free parachutes now and then (more with "double sponsors").
+   gifts.js — sponsor parachutes. Anonymous Capitol sponsors drop
+   free parachutes now and then (more with "double sponsors"),
+   and every player can buy gifts for their OWN favourite only
+   (prices in CONFIG.GIFTS). Guests pay locally and ask the host
+   to launch the parachute; everyone sees it fall.
    ============================================================ */
 const Gifts = (() => {
   const G = CONFIG.GIFTS;
@@ -81,5 +84,37 @@ const Gifts = (() => {
     }
   }
 
-  return { initBudgets, update, send, draw, sponsorScore, leaderboard };
+  /* ---- player sponsoring: only your own favourite ---- */
+  function myFavourite() { return gameState.favourite ? gameState.tributes.find(t => t.slotKey === gameState.favourite) || null : null; }
+  function canSponsor(giftKey) {
+    const def = G[giftKey], t = myFavourite();
+    if (!def || !CONFIG.SPONSOR_GIFTS.includes(giftKey)) return { ok: false, reason: 'Unknown gift' };
+    if (!t) return { ok: false, reason: 'Pick a favourite tribute in the lobby to sponsor someone' };
+    if (!Phases.running()) return { ok: false, reason: 'Gifts open once the Games start' };
+    if (t.status !== 'alive') return { ok: false, reason: `${t.name} has been eliminated` };
+    if (!Room.toggle('gifts')) return { ok: false, reason: 'The host turned sponsor gifts off' };
+    if (Room.banned('gifts')) return { ok: false, reason: 'The host switched gifts off for you' };
+    if (gameState.wallet < def.cost) return { ok: false, reason: 'Not enough coins', poor: true };
+    if (Room.isGuest() && !Room.connected()) return { ok: false, reason: 'Not connected to the host' };
+    return { ok: true, t, def };
+  }
+  function sponsor(giftKey) {
+    const c = canSponsor(giftKey);
+    if (!c.ok) { UI.toast(c.reason, 'bad'); Sound.deny(); return false; }
+    if (!Betting.spend(c.def.cost, 'gift')) return false;
+    gameState.stats.giftsApproved++;
+    if (Room.isGuest()) { Room.sendGift(c.t.slotKey, giftKey); UI.toast(`${c.def.icon} ${c.def.label} is on its way to ${c.t.name}`, 'good'); Sound.chime(); }
+    else send(c.t.id, giftKey, gameState.playerName || 'you');
+    Room.onLocalChange(); UI.markDirty('gifts');
+    return true;
+  }
+  /* host: a guest paid for a gift */
+  function fromGuest(m) {
+    if (!Room.toggle('gifts')) return;
+    const t = gameState.tributes.find(x => x.slotKey === m.slotKey), def = G[m.gift];
+    if (!t || !def || !CONFIG.SPONSOR_GIFTS.includes(m.gift) || !Phases.running()) return;
+    send(t.id, m.gift, m.muted ? 'a Capitol sponsor' : (m.from || 'a guest'));
+  }
+
+  return { initBudgets, update, send, draw, sponsorScore, leaderboard, myFavourite, canSponsor, sponsor, fromGuest };
 })();

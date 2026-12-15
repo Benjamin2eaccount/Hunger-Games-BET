@@ -8,6 +8,8 @@ const UI = (() => {
   const $ = id => document.getElementById(id);
   const esc = Util.escapeHtml;
   const dirty = new Set();
+  const sqStyle = t => `style="background:${NPC.colorOf(t.district)};color:${NPC.inkOn(t.district)}"`;
+  const dc = slotKey => { const p = Cast.parseKey(slotKey); return p ? NPC.colorOf(p.district) : '#8e94a8'; };
   const TITLES = { arena: 'Arena', tributes: 'Tributes', cameras: 'Cameras', betting: 'Betting', feed: 'Live feed', settings: 'Settings' };
   let screen = 'arena', refreshAccum = 0, holdRenderUntil = 0, noteTimer = 0, tooltipSticky = 0, bannerTimer = 0, kiosk = false, lastViewers = 0;
 
@@ -50,7 +52,7 @@ const UI = (() => {
       case 'arena': renderArena(); break;
       case 'tributes': renderTributes(); break;
       case 'betting': renderBetting(); break;
-      case 'feed': Feed.render(); renderReplays(); break;
+      case 'feed': Feed.render(); renderReplays(); if (dirty.has('notify') || !$('notify-cats').children.length) Notify.render(); break;
       case 'settings': renderSettings(); break;
       default: break;
     }
@@ -65,10 +67,11 @@ const UI = (() => {
     $('wallet-value').textContent = gameState.wallet.toLocaleString('en-US');
     document.querySelectorAll('.wallet-inline').forEach(el => { el.textContent = gameState.wallet.toLocaleString('en-US'); });
     const chip = $('status-chip'), txt = chip.querySelector('span');
-    const st = gameState.blackout ? ['Arena feed lost', '#c0392b'] : s === 'victory' ? ['Games concluded', '#e6b03e'] : s === 'setup' ? ['Awaiting setup', '#8e94a8'] : s === 'countdown' ? ['Launch sequence', '#e6b03e'] : gameState.paused ? ['Paused', '#8e94a8'] : ['All systems operational', '#3f8f4f'];
+    const rs = Room.status();
+    const st = Room.isGuest() && !rs.hostOnline ? ['Host offline', '#c0392b'] : gameState.blackout ? ['Arena feed lost', '#c0392b'] : s === 'victory' ? ['Games concluded', '#e6b03e'] : s === 'setup' ? ['Awaiting setup', '#8e94a8'] : s === 'countdown' ? ['Launch sequence', '#e6b03e'] : gameState.paused ? ['Paused', '#8e94a8'] : ['All systems operational', '#3f8f4f'];
     txt.textContent = st[0]; chip.querySelector('.dot').style.background = st[1];
     document.querySelectorAll('#speed button').forEach(b => b.classList.toggle('active', Number(b.dataset.speed) === (gameState.paused ? 0 : gameState.speed)));
-    $('attract-badge').classList.toggle('hidden', !gameState.attract.active || Share.isSpectator());
+    $('attract-badge').classList.toggle('hidden', !gameState.attract.active || Room.isGuest());
     $('paused-badge').classList.toggle('hidden', !gameState.paused);
     $('side-player').textContent = gameState.playerName || 'Anonymous viewer';
     $('side-arena').textContent = arenaDef().label + ' arena';
@@ -98,6 +101,7 @@ const UI = (() => {
     $('broadcast-lines').innerHTML = gameState.feed.slice(0, 3).map(c => `<div>${esc(c.text)}</div>`).join('') || '<div>Welcome to the Games. The arena is ready.</div>';
     renderWatch();
     renderHotBets();
+    renderGifts();
   }
   function statusHtml(t) { const st = NPC.status(t); return `<span class="status"><i style="background:${CONFIG.STATUS_COLORS[st]}"></i>${st}</span>`; }
   function renderWatch() {
@@ -106,7 +110,7 @@ const UI = (() => {
       const t = Cameras.tributeFor(i);
       if (!t) return `<div class="tcard"><div class="tcard-head"><span class="sq out">?</span><div><div class="t-name">Camera ${i + 1}</div><div class="t-sub">no tribute</div></div></div></div>`;
       const alive = t.status === 'alive';
-      return `<div class="tcard ${alive ? '' : 'out'}" data-id="${t.id}"><div class="tcard-head"><span class="sq ${alive ? '' : 'out'}">${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district}</div></div><button class="btn small" style="margin-left:auto" data-cam-focus="${i}" title="Camera ${i + 1}">📷</button></div>${statusHtml(t)}<div class="bars"><div class="bar" title="health"><b style="width:${t.health}%;background:#c0392b"></b></div></div><div class="t-sub">${alive ? esc(NPC.actionLabel(t)) : esc(Feed.hazardName(t.cause))}</div></div>`;
+      return `<div class="tcard ${alive ? '' : 'out'}" data-id="${t.id}"><div class="tcard-head"><span class="sq ${alive ? '' : 'out'}" ${alive ? sqStyle(t) : ''}>${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district}</div></div><button class="btn small" style="margin-left:auto" data-cam-focus="${i}" title="Camera ${i + 1}">📷</button></div>${statusHtml(t)}<div class="bars"><div class="bar" title="health"><b style="width:${t.health}%;background:#c0392b"></b></div></div><div class="t-sub">${alive ? esc(NPC.actionLabel(t)) : esc(Feed.hazardName(t.cause))}</div></div>`;
     }).join('');
   }
 
@@ -121,18 +125,19 @@ const UI = (() => {
         case 'bet': setScreen('betting'); $('bet-tribute').value = t.slotKey; renderBetting(); break;
         case 'cam': { const i = gameState.followed.indexOf(t.slotKey); Cameras.setFocus(i >= 0 ? i : -1); setScreen('cameras'); break; }
         case 'locate': Camera.focus(t.x, t.y, 2.5); setScreen('arena'); break;
+        case 'gift': setScreen('arena'); $('gift-panel').scrollIntoView({ behavior: 'smooth' }); break;
       }
       Sound.click();
     });
   }
   function tcardHtml(t) {
     const alive = t.status === 'alive';
-    return `<div class="tcard ${alive ? '' : 'out'} ${NPC.isFollowed(t) ? 'followed' : ''} ${t.id === gameState.selectedTributeId ? 'selected' : ''}" data-id="${t.id}"><div class="tcard-head"><span class="sq ${alive ? '' : 'out'}">${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district}${NPC.isFollowed(t) ? ' · 📷' : ''}</div></div></div>${statusHtml(t)}<div class="bars"><div class="bar"><b style="width:${t.health}%;background:#c0392b"></b></div></div></div>`;
+    return `<div class="tcard ${alive ? '' : 'out'} ${NPC.isFollowed(t) ? 'followed' : ''} ${t.id === gameState.selectedTributeId ? 'selected' : ''}" data-id="${t.id}" style="border-top:6px solid ${NPC.colorOf(t.district)}"><div class="tcard-head"><span class="sq ${alive ? '' : 'out'}" ${alive ? sqStyle(t) : ''}>${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district}${NPC.isFollowed(t) ? ' · 📷' : ''}${t.slotKey === gameState.favourite ? ' · ♥ yours' : ''}${t.player ? ' · ' + esc(t.player) : ''}</div></div></div>${statusHtml(t)}<div class="bars"><div class="bar"><b style="width:${t.health}%;background:#c0392b"></b></div></div></div>`;
   }
   function chipHtml(t, opts) {
     opts = opts || {};
     const alive = t.status === 'alive';
-    return `<button class="tchip ${opts.cls || ''} ${alive ? '' : 'out'}" ${opts.attr || ''}><span class="sq ${alive ? '' : 'out'}">${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district} · ${esc(alive ? NPC.actionLabel(t) : 'Eliminated')}</div></div>${opts.right != null ? `<span class="t-right">${opts.right}</span>` : ''}</button>`;
+    return `<button class="tchip ${opts.cls || ''} ${alive ? '' : 'out'}" ${opts.attr || ''} style="border-left:6px solid ${NPC.colorOf(t.district)}"><span class="sq ${alive ? '' : 'out'}" ${alive ? sqStyle(t) : ''}>${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">District ${t.district} · ${esc(alive ? NPC.actionLabel(t) : 'Eliminated')}</div></div>${opts.right != null ? `<span class="t-right">${opts.right}</span>` : ''}</button>`;
   }
   function renderTributes() {
     const sorted = [...gameState.tributes].sort((a, b) => (a.status === b.status ? a.district - b.district || a.gender.localeCompare(b.gender) : a.status === 'alive' ? -1 : 1));
@@ -145,20 +150,21 @@ const UI = (() => {
     const alive = t.status === 'alive', al = t.alliance ? Alliances.byId(t.alliance) : null, k = Geo.sectorAt(t.x, t.y);
     const bets = Betting.betsOn(t);
     panel.innerHTML = `
-      <div class="avatar-row"><canvas width="80" height="80" data-avatar="${t.id}"></canvas><div><div class="t-name" style="font-size:18px;font-weight:700">${esc(t.name)}</div><div class="t-sub">District ${t.district} · ${t.gender === 'F' ? 'female' : 'male'} tribute</div>${statusHtml(t)}<div class="t-sub">${alive ? esc(NPC.actionLabel(t)) + ' · ' + (k === 0 ? 'Cornucopia' : k > 0 ? 'Sector ' + k : 'edge') : esc(t.cause)}</div></div></div>
+      <div class="avatar-row"><canvas width="80" height="80" data-avatar="${t.id}"></canvas><div><div class="t-name" style="font-size:18px;font-weight:700">${esc(t.name)}</div><div class="t-sub">District ${t.district} · ${t.gender === 'F' ? 'female' : 'male'} tribute${t.player ? ' · favourite of ' + esc(t.player) : ''}</div>${t.slotKey === gameState.favourite ? '<span class="chip gold tiny">♥ YOUR FAVOURITE</span>' : ''}${statusHtml(t)}<div class="t-sub">${alive ? esc(NPC.actionLabel(t)) + ' · ' + (k === 0 ? 'Cornucopia' : k > 0 ? 'Sector ' + k : 'edge') : esc(t.cause)}</div></div></div>
       <div class="stat-row"><span class="eyebrow">Health</span><div class="bar"><b style="width:${t.health}%;background:#c0392b"></b></div><span>${Math.round(t.health)}</span></div>
       <div class="stat-row"><span class="eyebrow">Energy</span><div class="bar"><b style="width:${t.energy}%;background:#e6b03e"></b></div><span>${Math.round(t.energy)}</span></div>
       <div class="stat-row"><span class="eyebrow">Food</span><div class="bar"><b style="width:${100 - t.hunger}%;background:#3f8f4f"></b></div><span>${Math.round(100 - t.hunger)}</span></div>
       <div class="stat-row"><span class="eyebrow">Water</span><div class="bar"><b style="width:${100 - t.thirst}%;background:#3b6ea5"></b></div><span>${Math.round(100 - t.thirst)}</span></div>
-      <div class="stat-chips" style="margin:8px 0">${CONFIG.STATS.map(s => `<span class="stat-chip">${CONFIG.STAT_LABELS[s]} <b>${NPC.stat(t, s)}</b></span>`).join('')}</div>
+      <div class="stat-row"><span class="eyebrow">Morale</span><div class="bar"><b style="width:${Math.round(t.morale == null ? 50 : t.morale)}%;background:#8e44ad"></b></div><span>${Math.round(t.morale == null ? 50 : t.morale)}</span></div>
+      <div class="stat-groups">${Object.entries(CONFIG.STAT_GROUPS).map(([g, keys]) => `<div class="stat-group"><div class="eyebrow">${g}</div><div class="stat-chips">${keys.map(s => `<span class="stat-chip" title="${esc(CONFIG.STAT_DESC[s] || s)}">${CONFIG.STAT_LABELS[s]} <b>${NPC.stat(t, s)}</b></span>`).join('')}</div></div>`).join('')}</div>
       <h3>Inventory</h3><div class="chips">${t.inventory.length ? t.inventory.map(i => `<span class="chipi">${esc(i)}</span>`).join('') : '<span class="note">empty</span>'}</div>
       <h3>Alliance</h3><div class="note">${al ? `<span style="color:${al.color}">■</span> The ${esc(al.name)} · ${Alliances.members(al).map(x => esc(x.name)).join(', ')}` : 'None'}</div>
       <h3>Eliminations (${t.eliminations})</h3>${t.record.length ? `<ul class="record">${t.record.map(r => `<li>${esc(r.victim)} — ${esc(r.how)} · Day ${r.day} ${clockString(r.minute)}</li>`).join('')}</ul>` : '<div class="note">None yet.</div>'}
       <h3>Odds</h3><div class="stat-chips"><span class="stat-chip">WIN <b>×${alive ? Betting.odds('win', t) : '—'}</b></span><span class="stat-chip">DAY <b>×${alive ? Betting.odds('day', t) : '—'}</b></span><span class="stat-chip">NEXT ELIM <b>×${alive ? Betting.odds('nextElim', t) : '—'}</b></span></div>
       <h3>Your bets</h3>${bets.length ? `<ul class="list compact">${bets.map(b => `<li class="bet ${b.status}"><div><div class="b-label">${esc(b.label)}</div><div class="b-sub">×${b.odds} · ${b.status}</div></div><div class="b-amt">${b.stake} ◆</div></li>`).join('')}</ul>` : '<div class="note">No bets on this tribute.</div>'}
       <h3>Camera</h3><div class="btn-row"><button class="btn small ${NPC.isFollowed(t) ? '' : 'primary'}" data-action="follow" data-id="${t.id}" ${!alive && !NPC.isFollowed(t) ? 'disabled' : ''}>${NPC.isFollowed(t) ? '× Remove camera' : '＋ Add camera'}</button><span class="note">${gameState.followed.length} / ${CONFIG.MAX_FOLLOW} cameras</span></div>
-      <div class="btn-row mt">${alive ? `<button class="btn small primary" data-action="bet" data-id="${t.id}">◆ Bet</button>` : ''}<button class="btn small" data-action="locate" data-id="${t.id}">⌖ On map</button>${NPC.isFollowed(t) ? `<button class="btn small" data-action="cam" data-id="${t.id}">📷 Camera</button>` : ''}</div>`;
-    const c = panel.querySelector('canvas[data-avatar]'); Avatar.draw(c.getContext('2d'), 40, 40, 28, t, alive ? '#3b6ea5' : '#8e94a8');
+      <div class="btn-row mt">${alive ? `<button class="btn small primary" data-action="bet" data-id="${t.id}">◆ Bet</button>` : ''}${alive && t.slotKey === gameState.favourite ? `<button class="btn small" data-action="gift" data-id="${t.id}">🪂 Send a gift</button>` : ''}<button class="btn small" data-action="locate" data-id="${t.id}">⌖ On map</button>${NPC.isFollowed(t) ? `<button class="btn small" data-action="cam" data-id="${t.id}">📷 Camera</button>` : ''}</div>`;
+    const c = panel.querySelector('canvas[data-avatar]'); Avatar.draw(c.getContext('2d'), 40, 40, 28, t, alive ? NPC.colorOf(t.district) : '#8e94a8');
   }
   function selectTribute(id, fromMap) { gameState.selectedTributeId = id; if (!fromMap) renderTributes(); markDirty('tributes'); }
   function selectSector(k) { gameState.selectedSector = k; flashNote(`Sector ${k} · ${Geo.biomeOf(k)}`); }
@@ -193,6 +199,8 @@ const UI = (() => {
     $('odds-board').addEventListener('click', e => { const b = e.target.closest('[data-ob]'); if (!b) return; $('bet-type').value = b.dataset.ob; renderOdds(); $('bet-tribute').value = b.dataset.key; renderOdds(); $('bet-stake').focus(); Sound.click(); });
     $('hot-bets').addEventListener('click', e => { const b = e.target.closest('[data-hot]'); if (!b) return; quickBet(Number(b.dataset.hot)); });
     $('hot-more').addEventListener('click', () => { setScreen('betting'); Sound.click(); });
+    $('gift-grid').addEventListener('click', e => { const b = e.target.closest('[data-gift]'); if (!b) return; if (Gifts.sponsor(b.dataset.gift)) renderArena(); });
+    $('gift-fav-card').addEventListener('click', e => { const c = e.target.closest('[data-id]'); if (c) { selectTribute(Number(c.dataset.id), false); setScreen('tributes'); } });
   }
   function selection() {
     if (!Phases.running()) { toast('Bets open once the Games start', 'bad'); return null; }
@@ -235,7 +243,7 @@ const UI = (() => {
     }
     $('bet-odds').textContent = o ? '×' + o : '—'; $('bet-pays').textContent = o && stake ? Math.round(stake * o) + ' ◆' : '—';
   }
-  function betRow(b) { return `<li class="bet ${b.status}"><div><div class="b-label">${esc(b.label)}</div><div class="b-sub">×${b.odds} · ${b.status === 'open' ? 'pays ' + Math.round(b.stake * b.odds) + ' ◆ · placed Day ' + b.placedDay + ' ' + clockString(b.placedMinute) : b.status.toUpperCase() + (b.note ? ' · ' + esc(b.note) : '')}</div></div><div class="b-amt">${b.status === 'open' ? b.stake + ' ◆' : b.status === 'won' ? '+' + b.payout : b.status === 'void' ? '±0' : '−' + b.stake} ◆</div></li>`; }
+  function betRow(b) { return `<li class="bet ${b.status}" style="border-left:6px solid ${b.slotKey ? dc(b.slotKey) : '#8e94a8'}"><div><div class="b-label">${esc(b.label)}</div><div class="b-sub">×${b.odds} · ${b.status === 'open' ? 'pays ' + Math.round(b.stake * b.odds) + ' ◆ · placed Day ' + b.placedDay + ' ' + clockString(b.placedMinute) : b.status.toUpperCase() + (b.note ? ' · ' + esc(b.note) : '')}</div></div><div class="b-amt">${b.status === 'open' ? b.stake + ' ◆' : b.status === 'won' ? '+' + b.payout : b.status === 'void' ? '±0' : '−' + b.stake} ◆</div></li>`; }
   function renderBetting() {
     const sel = $('bet-tribute'), prev = sel.value;
     sel.innerHTML = aliveTributes().map(t => `<option value="${t.slotKey}">D${t.district} · ${esc(t.name)}${NPC.isFollowed(t) ? ' 📷' : ''}</option>`).join('');
@@ -254,7 +262,7 @@ const UI = (() => {
   }
   function renderLeaderboard(ol) {
     const st = Room.status();
-    if (st.relay && st.role !== 'solo' && st.board && st.board.length) { const me = (gameState.playerName || '').trim().toLowerCase(); ol.innerHTML = st.board.slice(0, 10).map(e => `<li class="${e.name.toLowerCase() === me ? 'me' : ''}"><span>${esc(e.name)}${e.role === 'host' ? ' (host)' : ''}</span><span class="b-net">${e.net >= 0 ? '+' : ''}${e.net} ◆</span></li>`).join(''); return; }
+    if (st.role !== 'solo' && st.board && st.board.length) { const me = (gameState.playerName || '').trim().toLowerCase(); ol.innerHTML = st.board.slice(0, 10).map(e => `<li class="${e.name.toLowerCase() === me ? 'me' : ''}"><span>${esc(e.name)}${e.role === 'host' ? ' (host)' : ''} ${favBadge(e)}</span><span class="b-net">${e.net >= 0 ? '+' : ''}${e.net} ◆</span></li>`).join(''); return; }
     Recap.renderBoard(ol);
   }
   function drawProfit() {
@@ -271,7 +279,7 @@ const UI = (() => {
   }
   function renderOddsBoard() {
     const rows = aliveTributes().sort((a, b) => Betting.odds('win', a) - Betting.odds('win', b));
-    $('odds-board').innerHTML = `<div class="ob-row head"><span></span><span>Tribute</span><span>WIN</span><span>TOP3</span><span>DAY</span><span>NEXT</span></div>` + rows.map(t => `<div class="ob-row"><span class="sq">${t.district}</span><span class="ob-name">${esc(t.name)}</span>${['win', 'top3', 'day', 'nextElim'].map(k => `<button data-ob="${k}" data-key="${t.slotKey}">×${Betting.odds(k, t)}</button>`).join('')}</div>`).join('');
+    $('odds-board').innerHTML = `<div class="ob-row head"><span></span><span>Tribute</span><span>WIN</span><span>TOP3</span><span>DAY</span><span>NEXT</span></div>` + rows.map(t => `<div class="ob-row"><span class="sq" ${sqStyle(t)}>${t.district}</span><span class="ob-name">${esc(t.name)}</span>${['win', 'top3', 'day', 'nextElim'].map(k => `<button data-ob="${k}" data-key="${t.slotKey}">×${Betting.odds(k, t)}</button>`).join('')}</div>`).join('');
   }
   function renderHotBets() {
     hot = Phases.running() ? Betting.hotBets() : [];
@@ -281,6 +289,7 @@ const UI = (() => {
 
   /* ---------- feed screen ---------- */
   function bindFeed() {
+    Notify.bind();
     $('feed-filters').addEventListener('click', e => { const b = e.target.closest('[data-filter]'); if (!b) return; document.querySelectorAll('.filter').forEach(x => x.classList.toggle('active', x === b)); Feed.setFilter(b.dataset.filter); Sound.click(); });
     $('replay-list').addEventListener('click', e => { const c = e.target.closest('[data-clip]'); if (!c) return; Replay.play(Number(c.dataset.clip)); renderReplays(); Sound.click(); });
     $('replay-play').addEventListener('click', () => { Replay.toggle(); Sound.click(); });
@@ -297,27 +306,31 @@ const UI = (() => {
 
   /* ---------- settings screen ---------- */
   function bindSettings() {
-    $('set-name').addEventListener('input', () => { gameState.playerName = $('set-name').value.slice(0, 20); Cast.data.playerName = gameState.playerName; Cast.saveSoon(); renderHeader(); });
-    $('set-sound').addEventListener('change', () => { gameState.sound = $('set-sound').checked; Sound.unlock(); Sound.click(); });
+    $('set-sound').addEventListener('change', () => { gameState.sound = Cast.data.sound = $('set-sound').checked; Cast.save(); Sound.unlock(); Sound.click(); });
     document.querySelectorAll('[data-layer]').forEach(cb => cb.addEventListener('change', () => { gameState.layers[cb.dataset.layer] = cb.checked; }));
     $('btn-kiosk').addEventListener('click', () => { toggleKiosk(); Sound.click(); });
-    $('btn-room').addEventListener('click', () => { openRoom(); Sound.click(); });
-    $('btn-restart').addEventListener('click', () => { Game.reset('Games restarted by the viewer', true); setScreen('arena'); Sound.click(); });
-    $('btn-newsetup').addEventListener('click', () => { Game.newSetup(); Sound.click(); });
-    $('btn-clearboard').addEventListener('click', () => { Betting.clearBoard(); toast('Leaderboard cleared', 'info'); renderBetting(); });
+    $('btn-restart').addEventListener('click', () => { Game.reset('Games restarted by the host', true); setScreen('arena'); Sound.click(); });
+    $('btn-newsetup').addEventListener('click', () => { Game.backToLobby(); Sound.click(); });
+    $('btn-leave').addEventListener('click', () => { Room.leave(); Game.toHome(); Sound.click(); });
   }
   function renderSettings() {
-    if (document.activeElement !== $('set-name')) $('set-name').value = gameState.playerName || '';
     $('set-sound').checked = !!gameState.sound;
     document.querySelectorAll('[data-layer]').forEach(cb => { cb.checked = gameState.layers[cb.dataset.layer] !== false; });
+    const st = Room.status();
+    $('set-room-chip').textContent = st.role === 'solo' ? 'single player' : `room ${st.code} · ${st.role}`;
   }
 
   /* ---------- toasts + coins ---------- */
-  function toast(text, kind) {
-    const el = document.createElement('div'); el.className = 'toast ' + (kind || 'info'); el.textContent = text;
-    const box = $('toasts'); box.appendChild(el);
-    while (box.children.length > 4) box.firstChild.remove();
-    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 320); }, 3800);
+  /* one toast at a time (CONFIG.TOAST_S), a tiny queue for important ones; feed notifications never stack */
+  const toastQ = []; let toastBusy = false;
+  function toast(text, kind) { if (toastQ.length >= CONFIG.TOAST_QUEUE) toastQ.shift(); toastQ.push({ text, kind: kind || 'info' }); pumpToasts(); }
+  function notify(text, cat) { if (toastBusy || toastQ.length) return; toastQ.push({ text, kind: 'feed cat-' + cat }); pumpToasts(); }
+  function pumpToasts() {
+    if (toastBusy || !toastQ.length) return;
+    const { text, kind } = toastQ.shift();
+    const el = document.createElement('div'); el.className = 'toast ' + kind; el.textContent = text;
+    const box = $('toasts'); box.innerHTML = ''; box.appendChild(el); toastBusy = true;
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => { el.remove(); toastBusy = false; pumpToasts(); }, 300); }, CONFIG.TOAST_S * 1000 - 300);
   }
   function walletPulse(delta, why) {
     renderHeader();
@@ -350,15 +363,9 @@ const UI = (() => {
   function bindModals() {
     $('recap-close').addEventListener('click', () => { hideRecap(); Sound.click(); });
     $('modal-recap').addEventListener('click', e => { if (e.target.id === 'modal-recap') hideRecap(); });
-    $('victory-again').addEventListener('click', () => { Game.reset('New Games started by the viewer', true); Sound.click(); });
-    $('victory-setup').addEventListener('click', () => { Game.newSetup(); Sound.click(); });
+    $('victory-again').addEventListener('click', () => { Game.reset('New Games started by the host', true); Sound.click(); });
+    $('victory-setup').addEventListener('click', () => { Game.backToLobby(); Sound.click(); });
     $('victory-share').addEventListener('click', () => { Recap.download(); Sound.click(); });
-    $('room-close').addEventListener('click', () => { $('modal-room').classList.add('hidden'); Sound.click(); });
-    $('room-open').addEventListener('click', () => { window.open(Room.inviteUrl(), '_blank'); Sound.click(); });
-    $('room-spectator').addEventListener('click', () => { window.open(Share.roomUrl(), '_blank'); Sound.click(); });
-    $('name-ok').addEventListener('click', () => { const n = $('name-input').value.trim().slice(0, 20); if (!n) { toast('Type a name first', 'bad'); return; } gameState.playerName = n; Cast.data.playerName = n; Cast.save(); $('modal-name').classList.add('hidden'); Room.onLocalChange(); renderHeader(); Sound.chime(); });
-    $('name-input').addEventListener('keydown', e => { if (e.key === 'Enter') $('name-ok').click(); });
-    $('modal-room').addEventListener('click', e => { if (e.target.id === 'modal-room') $('modal-room').classList.add('hidden'); });
   }
   function showRecap(day, fallen) {
     $('recap-title').textContent = `Day ${day} — Fallen Tributes`;
@@ -371,27 +378,31 @@ const UI = (() => {
   function hideRecap() { $('modal-recap').classList.add('hidden'); gameState.recap.open = false; }
   function showVictory(winner) { Recap.show(winner); }
   function updateVictoryCountdown(s) { $('victory-count').textContent = Math.max(0, Math.ceil(s)); }
-  function hideModals() { Recap.hide(); hideRecap(); $('modal-room').classList.add('hidden'); }
-  function openRoom() {
-    const st = Room.status(), url = st.relay ? Room.inviteUrl() : Share.roomUrl();
-    $('room-title').textContent = st.relay ? 'Room ' + st.code : 'Spectator screen';
-    $('room-url').textContent = url;
-    $('room-note').textContent = st.relay ? `Friends on the same wifi scan this and bet along with their own coins. ${st.guests} gambler${st.guests === 1 ? '' : 's'} in the room right now.` : 'No relay server running — only the same-browser spectator view is available. Start the app with "npm start" to invite phones.';
-    $('room-open').classList.toggle('hidden', !st.relay);
-    try { QR.draw($('room-qr'), url, 5); } catch (e) { $('room-url').textContent = url + ' (QR: ' + e.message + ')'; }
-    $('modal-room').classList.remove('hidden');
-  }
-  function askName() { $('modal-name').classList.remove('hidden'); setTimeout(() => $('name-input').focus(), 50); }
+  function hideModals() { Recap.hide(); hideRecap(); }
   function renderRoom() {
-    const st = Room.status(), on = st.relay && st.role !== 'solo';
+    const st = Room.status(), on = st.role !== 'solo' && !!st.code;
     $('room-panel').classList.toggle('hidden', !on);
     $('room-chip').classList.toggle('hidden', !on);
+    document.body.classList.toggle('guest', st.role === 'guest'); document.body.classList.toggle('host', st.role === 'host');
     if (!on) return;
+    const n = st.guests + 1;
     $('room-code').textContent = st.code;
-    $('room-guests').textContent = st.role === 'host' ? `${st.guests} gambler${st.guests === 1 ? '' : 's'}` : (st.hostOnline ? 'live' : 'waiting for host');
-    $('room-chip-text').textContent = st.role === 'host' ? `${st.code} · ${st.guests} gambler${st.guests === 1 ? '' : 's'}` : `${st.code} · guest`;
+    $('room-guests').textContent = st.role === 'host' ? `${n} player${n === 1 ? '' : 's'}` : (st.hostOnline ? 'live' : 'host offline');
+    $('room-chip-text').textContent = st.role === 'host' ? `${st.code} · ${n} player${n === 1 ? '' : 's'}` : `${st.code} · guest`;
     const me = (gameState.playerName || '').trim().toLowerCase(), b = st.board || [];
-    $('room-board').innerHTML = b.length ? b.slice(0, 6).map(e => `<li class="${e.name.toLowerCase() === me ? 'me' : ''}"><span>${esc(e.name)}</span><span class="rb-net">${e.net >= 0 ? '+' : ''}${e.net}</span></li>`).join('') : '<li><span>No scores yet</span><span></span></li>';
+    $('room-board').innerHTML = b.length ? b.slice(0, 6).map(e => `<li class="${e.name.toLowerCase() === me ? 'me' : ''}"><span>${esc(e.name)}${e.favourite ? (e.favAlive ? ' <i class="fav-ok" title="favourite still alive">♥</i>' : ' <i class="fav-out" title="favourite eliminated">✕</i>') : ''}</span><span class="rb-net">${e.net >= 0 ? '+' : ''}${e.net}</span></li>`).join('') : '<li><span>No scores yet</span><span></span></li>';
+  }
+  function favBadge(e) { return e.favourite ? (e.favAlive ? '<span class="chip tiny ok" title="favourite still alive">♥ alive</span>' : '<span class="chip tiny bad" title="favourite eliminated">✕ out</span>') : ''; }
+  /* ---------- sponsor panel (arena screen) ---------- */
+  function renderGifts() {
+    const t = Gifts.myFavourite(), card = $('gift-fav-card'), grid = $('gift-grid'), note = $('gift-note');
+    $('gift-fav').textContent = t ? `D${t.district} · ${t.name}` : 'no favourite';
+    if (!t) { card.innerHTML = ''; grid.innerHTML = ''; note.textContent = 'Pick a favourite tribute in the lobby to send sponsor gifts. Gifts go only to your own favourite.'; return; }
+    const alive = t.status === 'alive';
+    card.innerHTML = `<div class="tcard ${alive ? '' : 'out'}" data-id="${t.id}" style="border-top:6px solid ${NPC.colorOf(t.district)}"><div class="tcard-head"><span class="sq ${alive ? '' : 'out'}" ${alive ? sqStyle(t) : ''}>${alive ? t.district : '★'}</span><div><div class="t-name">${esc(t.name)}</div><div class="t-sub">${alive ? esc(NPC.actionLabel(t)) : esc(Feed.hazardName(t.cause))} · ${t.giftsReceived || 0} parachute${t.giftsReceived === 1 ? '' : 's'}</div></div></div>${statusHtml(t)}<div class="bars"><div class="bar" title="health"><b style="width:${t.health}%;background:#c0392b"></b></div><div class="bar" title="food"><b style="width:${100 - t.hunger}%;background:#3f8f4f"></b></div><div class="bar" title="water"><b style="width:${100 - t.thirst}%;background:#3b6ea5"></b></div></div></div>`;
+    grid.innerHTML = CONFIG.SPONSOR_GIFTS.map(k => { const g = CONFIG.GIFTS[k], c = Gifts.canSponsor(k); return `<button class="buy ${c.ok ? '' : 'poor'}" data-gift="${k}" title="${c.ok ? 'Send ' + g.label : esc(c.reason)}"><span class="buy-name">${g.icon} ${esc(g.label)}</span><span class="buy-desc">${g.health ? '+' + g.health + ' health' : ''}${g.hunger ? '+' + (-g.hunger) + ' food' : ''}${g.item ? 'item: ' + esc(g.item) : ''}</span><span class="buy-price">${c.ok || !c.poor ? g.cost + ' ◆' : 'Not enough coins'}</span></button>`; }).join('');
+    const first = CONFIG.SPONSOR_GIFTS.map(Gifts.canSponsor).find(c => !c.ok);
+    note.textContent = first && !first.poor ? first.reason : 'A silver parachute drops on everyone\'s screen. Prices are fixed by the Capitol.';
   }
   function toggleKiosk(force) {
     kiosk = force == null ? !kiosk : force;
@@ -408,7 +419,8 @@ const UI = (() => {
     const holding = performance.now() < holdRenderUntil;
     if (dirty.has('feed')) { if (screen === 'feed') Feed.render(); dirty.delete('feed'); }
     if (dirty.has('replays')) { if (screen === 'feed') renderReplays(); dirty.delete('replays'); }
-    if (dirty.has('room')) { renderRoom(); dirty.delete('room'); }
+    if (dirty.has('room')) { renderRoom(); dirty.delete('room'); if (screen === 'betting') renderLeaderboard($('leaderboard')); }
+    if (dirty.has('gifts')) { if (screen === 'arena') renderGifts(); dirty.delete('gifts'); }
     if (!holding && (refreshAccum >= 0.33 || dirty.has('events') || dirty.has('bets') || dirty.has('tributes'))) { refreshAccum = 0; renderScreen(screen); dirty.clear(); }
     Feed.animate(Game.nowS);
     if (noteTimer > 0) { noteTimer -= real; if (noteTimer <= 0) $('map-note').classList.add('hidden'); }
@@ -417,5 +429,6 @@ const UI = (() => {
     if (kiosk) document.body.classList.toggle('hide-cursor', gameState.attract.idle >= CONFIG.KIOSK_CURSOR_HIDE_S);
   }
 
-  return { init, setScreen, isScreen, renderAll, onReset, tick, markDirty, selectTribute, selectSector, chipHtml, toast, walletPulse, showTooltip, showTrapTooltip, hideTooltip, flashNote, showBanner, showRecap, hideRecap, showVictory, updateVictoryCountdown, hideModals, openRoom, askName, renderRoom, toggleKiosk, isKiosk: () => kiosk, renderPhaseStrip: () => {} };
+  function flashLobby(msg) { toast(msg, 'bad'); }
+  return { init, setScreen, isScreen, renderAll, onReset, tick, markDirty, selectTribute, selectSector, chipHtml, toast, walletPulse, showTooltip, showTrapTooltip, hideTooltip, flashNote, flashLobby, notify, showBanner, showRecap, hideRecap, showVictory, updateVictoryCountdown, hideModals, renderRoom, renderGifts, toggleKiosk, isKiosk: () => kiosk, renderPhaseStrip: () => {} };
 })();

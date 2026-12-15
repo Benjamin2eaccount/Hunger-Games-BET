@@ -7,19 +7,30 @@
    ============================================================ */
 const ARENA_R = CONFIG.ARENA_RADIUS;
 const CORN_R = CONFIG.CORNUCOPIA_RADIUS;
+const CORN = { x: 0, y: 0 };          // where the Cornucopia stands (custom arenas may move it)
 const SECTOR_ANGLE = Math.PI / 6;
 const TAU = Math.PI * 2;
 
 /* ---------- sector geometry ---------- */
 const Geo = {
   centerAngle(k) { return -Math.PI / 2 + k * SECTOR_ANGLE; },
-  biomeOf(k) { const a = (typeof gameState !== 'undefined' && gameState) ? arenaDef() : CONFIG.ARENAS[CONFIG.DEFAULT_ARENA]; return a.biomes[k] || 'meadow'; },
+  /* dominant biome of a sector: the arena's wedge biome, or for custom arenas the most painted one (labels only) */
+  biomeOf(k) { const custom = (typeof gameState !== 'undefined' && gameState && typeof Arenas !== 'undefined') ? Arenas.sectorBiome(k) : null; if (custom) return custom; const a = (typeof gameState !== 'undefined' && gameState) ? arenaDef() : CONFIG.ARENAS[CONFIG.DEFAULT_ARENA]; return a.biomes[k] || 'meadow'; },
   biomeKind(k) { const st = CONFIG.BIOME_STYLES[Geo.biomeOf(k)]; return st ? st.kind : 'dry'; },
+  /* biome under a world point: read from the arena's biome grid (painted or sampled) */
+  biomeAt(x, y) { return typeof Arenas !== 'undefined' && gameState ? Arenas.biomeAt(x, y) : 'meadow'; },
+  kindAt(x, y) { const b = Geo.biomeAt(x, y), st = CONFIG.BIOME_STYLES[b]; return st ? st.kind : 'dry'; },
+  isCover(x, y) { return CONFIG.STEALTH_BIOMES.includes(Geo.biomeAt(x, y)); },
+  cornDist(x, y) { return Math.hypot(x - CORN.x, y - CORN.y); },
   /* 0 = cornucopia, -1 = outside, 1..12 = sector */
   sectorAt(x, y) {
-    const r = Math.hypot(x, y);
-    if (r > ARENA_R) return -1;
-    if (r < CORN_R) return 0;
+    if (Math.hypot(x, y) > ARENA_R) return -1;
+    if (Geo.cornDist(x, y) < CORN_R) return 0;
+    return Geo.sectorAtRaw(x, y);
+  },
+  /* sector wedge only, ignoring the Cornucopia disc */
+  sectorAtRaw(x, y) {
+    if (Math.hypot(x, y) > ARENA_R) return -1;
     let a = Math.atan2(y, x) + Math.PI / 2;
     let k = Math.round(a / SECTOR_ANGLE);
     k = ((k % 12) + 12) % 12;
@@ -119,12 +130,16 @@ const MapTexture = {
     const arena = arenaDef();
     const rng = Util.seeded(20240613 + Avatar.hash(gameState.arena));
     this.shimmer = [];
+    if (typeof Arenas !== 'undefined') Arenas.apply(gameState.arena);
     g.fillStyle = arena.ground;
     g.beginPath(); g.arc(0, 0, ARENA_R, 0, TAU); g.fill();
-    for (let k = 1; k <= 12; k++) this.fillSector(g, k, rng);
-    this.drawRiver(g, rng);
-    this.drawPaths(g);
-    for (let k = 1; k <= 12; k++) this.decorateSector(g, k, rng);
+    if (arena.custom) { this.fillGrid(g, rng); this.drawPaths(g); this.decorateGrid(g, rng); }
+    else {
+      for (let k = 1; k <= 12; k++) this.fillSector(g, k, rng);
+      this.drawRiver(g, rng);
+      this.drawPaths(g);
+      for (let k = 1; k <= 12; k++) this.decorateSector(g, k, rng);
+    }
     this.drawDividers(g);
     this.drawPedestals(g);
     this.drawCornucopia(g);
@@ -134,6 +149,38 @@ const MapTexture = {
   },
   ensure() { if (!this.canvas || this.arena !== gameState.arena) this.build(); },
   styleOf(k) { return CONFIG.BIOME_STYLES[Geo.biomeOf(k)] || CONFIG.BIOME_STYLES.meadow; },
+  /* ---- custom arenas: one flat square per painted cell, then decorations per cell biome ---- */
+  fillGrid(g, rng) {
+    const grid = Arenas.gridFor(gameState.arena), n = grid.cells, size = 2 * ARENA_R / n;
+    g.save(); g.beginPath(); g.arc(0, 0, ARENA_R, 0, TAU); g.clip();
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const b = CONFIG.BIOME_INDEX[grid.data[j * n + i]], st = CONFIG.BIOME_STYLES[b] || CONFIG.BIOME_STYLES.meadow;
+      const x = -ARENA_R + i * size, y = -ARENA_R + j * size;
+      g.fillStyle = st.base; g.fillRect(x, y, size + 0.5, size + 0.5);
+      if (rng() < 0.08) { g.fillStyle = 'rgba(0,0,0,0.06)'; g.fillRect(x, y, size + 0.5, size + 0.5); }
+      if (st.kind === 'water' && rng() < 0.35) this.shimmer.push({ x: x + rng() * size, y: y + rng() * size });
+    }
+    // soften cell edges between different biomes with a thin dark seam
+    g.strokeStyle = 'rgba(0,0,0,0.08)'; g.lineWidth = 1;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const v = grid.data[j * n + i], x = -ARENA_R + i * size, y = -ARENA_R + j * size;
+      if (i + 1 < n && grid.data[j * n + i + 1] !== v) { g.beginPath(); g.moveTo(x + size, y); g.lineTo(x + size, y + size); g.stroke(); }
+      if (j + 1 < n && grid.data[(j + 1) * n + i] !== v) { g.beginPath(); g.moveTo(x, y + size); g.lineTo(x + size, y + size); g.stroke(); }
+    }
+    g.restore();
+  },
+  decorateGrid(g, rng) {
+    const grid = Arenas.gridFor(gameState.arena), n = grid.cells, size = 2 * ARENA_R / n, K = this.KIT;
+    const pts = [];
+    for (let i = 0; i < 900; i++) { const p = Geo.randomPointInArena(); if (Geo.cornDist(p.x, p.y) < CORN_R + 40) continue; pts.push(p); }
+    pts.sort((a, b) => a.y - b.y);
+    g.save(); g.beginPath(); g.arc(0, 0, ARENA_R, 0, TAU); g.clip();
+    for (const p of pts) {
+      const b = Arenas.biomeAtGrid(grid, p.x, p.y), st = CONFIG.BIOME_STYLES[b] || CONFIG.BIOME_STYLES.meadow, D = this.DECO[b] || this.DECO.meadow;
+      if (rng() < 0.55) D(g, p, st, rng, K, Geo.sectorAtRaw(p.x, p.y));
+    }
+    g.restore();
+  },
   fillSector(g, k, rng) {
     const st = this.styleOf(k);
     g.save(); Geo.wedgePathWorld(g, k); g.clip();
@@ -164,7 +211,7 @@ const MapTexture = {
     for (const [w, col] of [[18, 'rgba(29,35,48,0.45)'], [12, '#d9c7a0']]) {
       g.strokeStyle = col; g.lineWidth = w;
       g.beginPath(); g.arc(0, 0, ARENA_R * 0.5, 0, TAU); g.stroke();
-      for (let k = 2; k <= 12; k += 2) { const a = Geo.centerAngle(k); g.beginPath(); g.moveTo(Math.cos(a) * (CORN_R + 10), Math.sin(a) * (CORN_R + 10)); g.lineTo(Math.cos(a) * ARENA_R * 0.5, Math.sin(a) * ARENA_R * 0.5); g.stroke(); }
+      for (let k = 2; k <= 12; k += 2) { const a = Geo.centerAngle(k), ex = Math.cos(a) * ARENA_R * 0.5, ey = Math.sin(a) * ARENA_R * 0.5, d = Math.hypot(ex - CORN.x, ey - CORN.y), ux = (ex - CORN.x) / d, uy = (ey - CORN.y) / d; g.beginPath(); g.moveTo(CORN.x + ux * (CORN_R + 10), CORN.y + uy * (CORN_R + 10)); g.lineTo(ex, ey); g.stroke(); }
     }
     g.fillStyle = 'rgba(29,35,48,0.35)';
     for (let i = 0; i < 160; i++) { const a = i / 160 * TAU, r = ARENA_R * 0.5 + (i % 2 ? 4 : -4); g.fillRect(Math.cos(a) * r - 1.5, Math.sin(a) * r - 1.5, 3, 3); }
@@ -246,9 +293,10 @@ const MapTexture = {
     for (let k = 1; k <= 12; k++) { const a = Geo.centerAngle(k) - SECTOR_ANGLE / 2; g.beginPath(); g.moveTo(Math.cos(a) * CORN_R, Math.sin(a) * CORN_R); g.lineTo(Math.cos(a) * ARENA_R, Math.sin(a) * ARENA_R); g.stroke(); }
   },
   drawPedestals(g) {
-    for (let i = 0; i < 24; i++) { const a = i / 24 * TAU, r = 205; g.fillStyle = '#1d2330'; g.fillRect(Math.cos(a) * r - 8, Math.sin(a) * r - 8, 16, 16); g.fillStyle = '#b9b9c2'; g.fillRect(Math.cos(a) * r - 6, Math.sin(a) * r - 6, 12, 12); }
+    for (let i = 0; i < 24; i++) { const a = i / 24 * TAU, r = 205; g.fillStyle = '#1d2330'; g.fillRect(CORN.x + Math.cos(a) * r - 8, CORN.y + Math.sin(a) * r - 8, 16, 16); g.fillStyle = '#b9b9c2'; g.fillRect(CORN.x + Math.cos(a) * r - 6, CORN.y + Math.sin(a) * r - 6, 12, 12); }
   },
   drawCornucopia(g) {
+    g.save(); g.translate(CORN.x, CORN.y);
     const oct = r => { g.beginPath(); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU + Math.PI / 8; g.lineTo(Math.cos(a) * r, Math.sin(a) * r); } g.closePath(); };
     g.fillStyle = '#1d2330'; oct(CORN_R + 6); g.fill();
     g.fillStyle = '#e6b03e'; oct(CORN_R); g.fill();
@@ -256,6 +304,8 @@ const MapTexture = {
     g.fillStyle = '#1d2330';
     g.beginPath(); g.moveTo(-60, 40); g.lineTo(-30, -50); g.lineTo(50, -40); g.lineTo(10, 0); g.lineTo(60, 50); g.closePath(); g.fill();
     for (let i = 0; i < 6; i++) { const a = i / 6 * TAU, d = 95; g.fillStyle = i % 2 ? '#c0392b' : '#6b4a2b'; g.fillRect(Math.cos(a) * d - 8, Math.sin(a) * d - 8, 16, 16); }
+    g.restore();
+    if (arenaDef().custom) return;
     // the mountain's crater and the city's tower sit at sector 12
     const k = 12, biome = Geo.biomeOf(k), c = Geo.center(k, 0.68);
     if (biome === 'mountain') { this.KIT.peak(g, c.x, c.y + 40, 320, 260, false); g.fillStyle = '#3a2a2a'; g.fillRect(c.x - 40, c.y - 100, 80, 16); g.fillStyle = '#ff6a00'; g.fillRect(c.x - 24, c.y - 96, 48, 8); }
@@ -585,7 +635,7 @@ const MapInput = {
     const [wx, wy] = Camera.toWorld(sx, sy);
     const k = Geo.sectorAt(wx, wy);
     if (k >= 1) { UI.selectSector(k); Sound.click(); }
-    else if (k === 0) UI.flashNote('The Cornucopia — centre of the arena.');
+    else if (k === 0) UI.flashNote('The Cornucopia.');
     UI.hideTooltip();
   },
 };

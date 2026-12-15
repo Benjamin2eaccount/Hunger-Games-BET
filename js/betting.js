@@ -21,8 +21,9 @@ const Betting = (() => {
 
   /* ---- odds (decimal, e.g. ×12.5) ---- */
   function wbonus(t) { return 1 + ((CONFIG.WEAPONS[NPC.weaponOf(t)] || {}).bonus || 0); }
-  function strength(t) { return (t.health / 100) * NPC.statF(t, 'strength', 0.1) * NPC.statF(t, 'survival', 0.05) * NPC.statF(t, 'stealth', 0.05) * (1 + 0.08 * Alliances.allies(t).length) * wbonus(t); }
-  function aggression(t) { return NPC.statF(t, 'strength', 0.12) * wbonus(t) * (t.health / 100) * (gameState.stage === 'bloodbath' || gameState.feast ? 1.2 : 1); }
+  function ranged(t) { const w = CONFIG.WEAPONS[NPC.weaponOf(t)]; return !!(w && w.kind === 'ranged'); }
+  function strength(t) { return (t.health / 100) * NPC.statF(t, 'strength', 0.1) * NPC.statF(t, 'survival', 0.05) * NPC.statF(t, 'stealth', 0.05) * NPC.statF(t, 'speed', 0.03) * NPC.statF(t, 'luck', 0.03) * (ranged(t) ? NPC.statF(t, 'aim', 0.06) : 1) * NPC.moraleF(t, 0.9, 0.2) * (1 + 0.08 * Alliances.allies(t).length) * wbonus(t); }
+  function aggression(t) { return NPC.statF(t, 'strength', 0.12) * (ranged(t) ? NPC.statF(t, 'aim', 0.08) : 1) * NPC.statF(t, 'luck', 0.03) * wbonus(t) * (t.health / 100) * (gameState.stage === 'bloodbath' || gameState.feast ? 1.2 : 1); }
   function winProb(t, pool) { pool = pool || aliveTributes(); const total = pool.reduce((s, x) => s + strength(x), 0); return total > 0 ? strength(t) / total : 0; }
   function districtAlive(d) { return aliveTributes().filter(t => t.district === d); }
   function prob(type, t, extra) {
@@ -34,9 +35,9 @@ const Betting = (() => {
       case 'nextElim': { const total = alive.reduce((s, x) => s + aggression(x), 0); return total > 0 ? aggression(t) / total * 0.8 : 0; }
       case 'nextElimWeapon': { const w = extra && extra.weapon; const total = alive.reduce((s, x) => s + aggression(x), 0); const share = alive.filter(x => (NPC.weaponOf(x) || 'none') === w).reduce((s, x) => s + aggression(x), 0); return total > 0 ? Util.clamp(share / total * 0.85, 0.02, 0.9) : 0; }
       case 'alliance': { const al = t.alliance ? Alliances.byId(t.alliance) : null; if (!al) return 0; const n = Alliances.members(al).length; return Util.clamp(0.9 - 0.08 * n - (alive.length <= CONFIG.ALLIANCE.betrayMaxAlive ? 0.3 : 0) - (gameState.wall ? 0.2 : 0), 0.15, 0.9); }
-      case 'feast': { const d = Math.hypot(t.x, t.y), base = 1 / Math.max(1, alive.length); return Util.clamp(base * (d < 300 ? 3 : d < 600 ? 1.5 : 1) * (t.energy / 100 + 0.5), 0.02, 0.6); }
+      case 'feast': { const d = Geo.cornDist(t.x, t.y), base = 1 / Math.max(1, alive.length); return Util.clamp(base * (d < 300 ? 3 : d < 600 ? 1.5 : 1) * (t.energy / 100 + 0.5), 0.02, 0.6); }
       case 'rivalry': { const A = districtAlive(extra.a), Bd = districtAlive(extra.b); if (!A.length) return 0; if (!Bd.length) return 1; const sa = A.reduce((s, x) => s + strength(x), 0), sb = Bd.reduce((s, x) => s + strength(x), 0); return Util.clamp(sa / (sa + sb), 0.08, 0.92); }
-      case 'hazard': { let risk = 0.15 + (t.health < 50 ? 0.15 : 0) + 0.02 * (5 - NPC.stat(t, 'stealth')) + 0.02 * (5 - NPC.stat(t, 'survival')); return Util.clamp(1 - risk, 0.3, 0.92); }
+      case 'hazard': { let risk = 0.15 + (t.health < 50 ? 0.15 : 0) + 0.02 * (5 - NPC.stat(t, 'stealth')) + 0.02 * (5 - NPC.stat(t, 'survival')) + 0.015 * (5 - NPC.stat(t, 'speed')) + 0.01 * (5 - NPC.stat(t, 'swimming')); return Util.clamp(1 - risk, 0.3, 0.92); }
       case 'duel': { const f = extra && extra.fight; if (!f) return 0; const a = tributeById(f.a), b = tributeById(f.b); if (!a || !b) return 0; const sa = strength(a) * (f.bonus > 1 && f.a === a.id ? 1.2 : 1), sb = strength(b); const me = t.id === a.id ? sa : sb; return Util.clamp(me / (sa + sb), 0.1, 0.9); }
       default: return 0;
     }
@@ -46,13 +47,19 @@ const Betting = (() => {
     if (p <= 0) return hi;
     return Util.clamp(Math.round(B.edge * boost / p * 10) / 10, lo, hi);
   }
-  function slotAsTribute(slot) { return { name: slot.name, district: slot.district, slotKey: 'D' + slot.district + slot.gender, stats: slot.stats, health: 100, energy: 100, thirst: 0, hunger: 0, inventory: [], alliance: null, status: 'alive', x: 0, y: 0 }; }
+  function slotAsTribute(slot) { return { name: slot.name, district: slot.district, slotKey: 'D' + slot.district + slot.gender, stats: slot.stats, health: 100, energy: 100, thirst: 0, hunger: 0, morale: 50, inventory: [], alliance: null, status: 'alive', x: 0, y: 0 }; }
   function setupPool() { return Cast.data.slots.map(slotAsTribute); }
 
   /* ---- placing ---- */
+  function allowed() {
+    if (!Room.toggle('betting')) { UI.toast('The host turned betting off', 'bad'); Sound.deny(); return false; }
+    if (Room.banned('betting')) { UI.toast('The host switched betting off for you', 'bad'); Sound.deny(); return false; }
+    return true;
+  }
   function place(type, slotKey, stake, oddsNow, label, extra) {
     stake = Math.round(Number(stake) || 0);
     if (!B.types[type]) return false;
+    if (!allowed()) return false;
     if (stake < B.minStake || stake > B.maxStake) { UI.toast(`Stake must be between ${B.minStake} and ${B.maxStake} coins`, 'bad'); return false; }
     if (!spend(stake, 'bet')) return false;
     const bet = { id: nextId(), type, slotKey, stake, odds: oddsNow, label, placedDay: gameState.time.day, placedMinute: gameState.time.minute, status: 'open', ...(extra || {}) };
@@ -66,6 +73,7 @@ const Betting = (() => {
   /* parlay: 2–3 legs, odds multiply, every leg must win */
   function placeParlay(legs, stake) {
     stake = Math.round(Number(stake) || 0);
+    if (!allowed()) return false;
     if (legs.length < 2 || legs.length > B.parlayMax) { UI.toast(`A parlay needs ${2}–${B.parlayMax} legs`, 'bad'); return false; }
     if (stake < B.minStake || stake > B.maxStake) { UI.toast(`Stake must be between ${B.minStake} and ${B.maxStake} coins`, 'bad'); return false; }
     if (!spend(stake, 'bet')) return false;
@@ -206,5 +214,5 @@ const Betting = (() => {
   function myRank() { const list = loadBoard(), net = gameState.wallet - CONFIG.START_COINS; return list.filter(e => e.net > net).length + 1; }
   function clearBoard() { saveBoard([]); }
 
-  return { wallet, canAfford, spend, earn, prob, odds, winProb, slotAsTribute, setupPool, place, placeParlay, openBets, betsOn, tributeOf, onElimination, onNewDay, onNightfall, onVictory, onEventStart, onEventEnd, onFeastStart, onFeastArrival, onFightStart, onFightEnd, liveFight, hotBets, update, summary, profitSeries, board, myRank, clearBoard, districtAlive };
+  return { wallet, canAfford, spend, earn, allowed, prob, odds, winProb, slotAsTribute, setupPool, place, placeParlay, openBets, betsOn, tributeOf, onElimination, onNewDay, onNightfall, onVictory, onEventStart, onEventEnd, onFeastStart, onFeastArrival, onFightStart, onFightEnd, liveFight, hotBets, update, summary, profitSeries, board, myRank, clearBoard, districtAlive };
 })();
